@@ -1,13 +1,12 @@
 {
   "name": "Mito",
   "short_name": "Mito",
-  "description": "Simple personal expense, income, and work-hours tracker.",
+  "description": "Personal finances, shift planning and confirmed work hours.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#14181d",
-  "theme_color": "#14181d",
-  "orientation": "portrait",
+  "background_color": "#132421",
+  "theme_color": "#132421",
   "icons": [
     {
       "src": "icon-192.png",

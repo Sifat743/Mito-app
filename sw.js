@@ -1,38 +1,45 @@
-const CACHE_NAME = 'mito-pwa-v1';
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png'
-];
+'use strict';
 
-self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
-  );
-  self.skipWaiting();
+const scope = self.registration.scope;
+const cachePrefix = 'mito-shell-' + new URL(scope).pathname + '-';
+const cacheName = cachePrefix + 'v37-1';
+const shell = [
+  'index.html', 'app.css', 'app.js', 'ui.js', 'backup.js', 'ledger.js', 'calendar.js',
+  'calendar.css', 'sync.js', 'manifest.webmanifest', 'manifest.json', 'icon-192.png',
+  'icon-512.png', 'vendor/xlsx.full.min.js'
+].map(name => new URL(name, scope).href);
+const assets = new Set(shell);
+const home = new URL('index.html',scope).href;
+
+self.addEventListener('install',event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await cache.addAll(shell.map(url=>new Request(url,{cache:'reload'})));
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
-    )
-  );
-  self.clients.claim();
+self.addEventListener('activate',event => {
+  event.waitUntil((async () => {
+    for (const name of await caches.keys()) {
+      if (name === 'mito-pwa-v1' || (name.startsWith(cachePrefix) && name !== cacheName)) {
+        await caches.delete(name);
+      }
+    }
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener('fetch', event => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-
-  event.respondWith(
-    fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(()=>{});
-      return res;
-    }).catch(() => caches.match(req).then(cached => cached || caches.match('./index.html')))
-  );
+self.addEventListener('fetch',event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  const indexRequest = request.mode === 'navigate' && (url.origin+url.pathname === scope || url.origin+url.pathname === home);
+  if (!indexRequest && !assets.has(url.href)) return;
+  // Only this version's app files belong in the offline cache.
+  event.respondWith((async () => {
+    const cache = await caches.open(cacheName);
+    const cached = await cache.match(indexRequest ? home : request);
+    return cached || fetch(request);
+  })());
 });

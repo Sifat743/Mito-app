@@ -1,0 +1,61 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const calendar = require('../calendar');
+
+const job = {id:'j1', name:'Cafe', rate:32.50, taxPercent:17.5};
+const shift = {id:'s1', workplaceId:job.id, place:job.name, date:'2026-01-31', start:'22:00',
+  end:'05:30', breakMinutes:30, rate:job.rate, taxPercent:job.taxPercent,
+  paidMinutesOverride:null, status:'scheduled', payment:null};
+
+test('an overnight shift uses its saved rate, break and tax percentage', () => {
+  const record = calendar.normalizeShift(shift);
+  assert.equal(calendar.paidMinutes(record),420);
+  assert.deepEqual(calendar.estimate(record),{gross:22750,net:18769});
+  const corrected = calendar.normalizeShift({...shift,paidMinutesOverride:390});
+  assert.deepEqual(calendar.estimate(corrected),{gross:21125,net:17428});
+});
+
+test('scheduled, finished, paid, corrected and cancelled shifts project exactly once', () => {
+  const manualWork = {id:'manual-work',date:'2026-01-31',hours:1,place:'Training'};
+  const manualIncome = {id:'manual-income',date:'2026-01-31',amount:13,item:'Tip'};
+  const data = {shifts:[{...shift}],work:[manualWork],income:[manualIncome]};
+  const entry = data.shifts[0];
+  calendar.reconcile(data);
+  assert.deepEqual(data.work,[manualWork]);
+  entry.status = 'finished';
+  calendar.reconcile(data);
+  calendar.reconcile(data);
+  assert.deepEqual(data.work,[manualWork,{id:'mito-shift-work-s1',shiftId:'s1',place:'Cafe',date:'2026-01-31',hours:7}]);
+  assert.deepEqual(data.income,[manualIncome]);
+  entry.payment = {date:'2026-02-12',amount:190.45};
+  calendar.reconcile(data);
+  assert.deepEqual(data.income,[manualIncome,{id:'mito-shift-pay-s1',shiftId:'s1',item:'Cafe pay',date:'2026-02-12',amount:190.45}]);
+  entry.end = '06:00';
+  calendar.reconcile(data);
+  assert.equal(data.work[1].hours,7.5);
+  assert.equal(data.income[1].amount,190.45);
+  entry.payment = null;
+  entry.status = 'cancelled';
+  calendar.reconcile(data);
+  assert.deepEqual(data.work,[manualWork]);
+  assert.deepEqual(data.income,[manualIncome]);
+});
+
+test('a payslip for multiple shifts preserves every cent, including zero estimates', () => {
+  const base = {...shift,taxPercent:0};
+  const double = {...base,rate:65};
+  assert.deepEqual(calendar.splitDeposit([base,double],30001),[10000,20001]);
+  assert.deepEqual(calendar.splitDeposit([shift,shift,shift],100),[33,34,33]);
+  const zero = {...shift,taxPercent:100};
+  assert.deepEqual(calendar.splitDeposit([zero,{...zero,paidMinutesOverride:210}],15000),[10000,5000]);
+});
+
+test('invalid imports cannot generate work or income', () => {
+  assert.deepEqual(calendar.normalizeWorkplace(job),job);
+  assert.equal(calendar.normalizeWorkplace({...job,rate:''}),null);
+  for (const bad of [{date:'2026-02-30'},{start:'24:00'},{start:shift.end},{breakMinutes:450},
+     {paidMinutesOverride:0},{taxPercent:101},{status:'unspecified'},{payment:{date:'2026-02-03',amount:200}},
+     {status:'finished',payment:{date:shift.date,amount:100}}]) {
+    assert.equal(calendar.normalizeShift({...shift,...bad}),null);
+  }
+});
