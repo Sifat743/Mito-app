@@ -10,11 +10,11 @@ function refreshSettings() {
 function updateEntryHeading() {
   if (activeTab === 'calendar') return;
   const copy = {
-    expense: ['Expenses', 'Record a purchase and the date you paid.', 'Add expense'],
-    income: ['Income', 'Record money on the date you receive it.', 'Add income'],
-    work: ['Work hours', 'Log past hours here. Confirm planned shifts in Calendar.', 'Log hours']
+    expense: ['Choose a date or category.', 'Add expense'],
+    income: ['Choose the date you received the money.', 'Add income'],
+    work: ['Enter past hours and the date worked.', 'Log hours']
   }[activeTab];
-  ['entryHeading','entryDescription','addEntryBtn'].forEach((id, index) => gid(id).textContent = copy[index]);
+  ['entryDescription','addEntryBtn'].forEach((id, index) => gid(id).textContent = copy[index]);
 }
 
 function openEntryEditor(type, id) {
@@ -54,7 +54,10 @@ function openEntryEditor(type, id) {
     if (!title || !Number.isFinite(quantity) || !validISO(date)) return;
     const row = {id: existing?.id || uid(), [titleKey]: title, [valueKey]: quantity, date};
     if (isExpense) {
-      row.category = tidyCategory(form.elements.category.value || categoryFor(title));
+      const chosen = form.elements.category.value.trim();
+      row.category = tidyCategory(chosen || categoryFor(title));
+      if (chosen && (!existing || row.category !== existing.category)) row.categoryConfirmed = true;
+      else if (existing?.categoryConfirmed && !chosen) row.categoryConfirmed = false;
     }
     if (existing) {
       const current = state[type].find(entry => String(entry.id) === String(id));

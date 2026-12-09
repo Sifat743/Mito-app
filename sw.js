@@ -2,9 +2,9 @@
 
 const scope = self.registration.scope;
 const cachePrefix = 'mito-shell-' + new URL(scope).pathname + '-';
-const cacheName = cachePrefix + 'v37-1';
+const cacheName = cachePrefix + 'v38-1';
 const shell = [
-  'index.html', 'app.css', 'app.js', 'ui.js', 'backup.js', 'ledger.js', 'calendar.js',
+  'index.html', 'app.css', 'app.js', 'ui.js', 'backup.js', 'ledger.js', 'quick-entry.js', 'calendar.js',
   'calendar.css', 'sync.js', 'manifest.webmanifest', 'manifest.json', 'icon-192.png',
   'icon-512.png', 'vendor/xlsx.full.min.js'
 ].map(name => new URL(name, scope).href);

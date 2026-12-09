@@ -48,3 +48,11 @@ test('civil dates reject nonexistent leap days', () => {
   assert.equal(validDate('2026-04-31'), false);
   assert.equal(shiftDate('2024-03-01', -1), '2024-02-29');
 });
+
+test('net left through today includes prior months and excludes later entries in the same month', () => {
+  const expense = [{ date: '2026-09-28', amount: 60 }, { date: '2026-12-10', amount: 15 }];
+  const income = [{ date: '2026-10-01', amount: 100 }, { date: '2026-12-18', amount: 300 }];
+  assert.equal(balances(expense, income, '2026-11-30').closing, 40);
+  assert.equal(balances(expense, income, '2026-12-10').closing, 25);
+  assert.equal(balances(expense, income, '2027-01-01').closing, 325);
+});

@@ -1,4 +1,6 @@
 const KEY='hishebi_simple_v32';
+const paletteKey = KEY + '.palette';
+const paletteNames = ['forest','ocean','plum'];
 const currencyFormat = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD',currencyDisplay:'narrowSymbol'});
 const state=loadState();
 let activeTab='expense';
@@ -36,6 +38,7 @@ function gid(id){return document.getElementById(id)}
 function wire(){
   gid('addSmartBtn').addEventListener('click', addSmart);
   el.quickEntry.addEventListener('input', ()=>renderSmartHint());
+  gid('quickCategory').addEventListener('change', ()=>renderSmartHint());
   el.quickEntry.addEventListener('keydown', e=>{if(e.key==='Enter') addSmart();});
   document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>setTab(btn.dataset.tab)));
   (gid('settingsBtn')||gid('openSettings'))?.addEventListener('click',()=>el.settingsBg.classList.add('show'));
@@ -46,7 +49,9 @@ function wire(){
   gid('closeReport')?.addEventListener('click',()=>el.reportBg.classList.remove('show'));
   el.reportBg?.addEventListener('click',e=>{if(e.target===el.reportBg) el.reportBg.classList.remove('show');});
   el.editBg?.addEventListener('click',e=>{if(e.target===el.editBg) closeEdit();});
-  (gid('themeToggleBtn')||gid('toggleThemeBtn'))?.addEventListener('click',()=>{ state.theme=state.theme==='light'?'dark':'light'; applyTheme(); afterChange(false); });
+  gid('themeToggleBtn').addEventListener('click',()=>{ state.theme=state.theme==='light'?'dark':'light'; applyTheme(); afterChange(false); });
+  gid('paletteChoices').addEventListener('change', event => setDevicePalette(event.target.value));
+  window.addEventListener('storage', event => { if (event.key === paletteKey || event.key === null) applyTheme(); });
   el.fortnightStart.addEventListener('change',()=>{ if(validISO(el.fortnightStart.value)){state.fortnightStart=el.fortnightStart.value; fortnightOffset=0; afterChange(false);} });
   el.hourLimit.addEventListener('change',()=>{ const n=Number(el.hourLimit.value); state.hourLimit=n>0?n:48; el.hourLimit.value=String(state.hourLimit); afterChange(false); });
   el.expenseThreshold.addEventListener('change',()=>{ const n=Number(el.expenseThreshold.value); state.expenseThreshold=n>=0?n:1000; el.expenseThreshold.value=String(state.expenseThreshold); afterChange(false); });
@@ -83,7 +88,7 @@ function wire(){
   el.categoryItemsSelect?.addEventListener('change', renderCategoryItemsViewer);
 }
 
-function defaultCategoryList(){ return ['Groceries','Food','Car','Bills','Rent','Clothes','Other']; }
+function defaultCategoryList(){ return [...MitoQuickEntry.defaultCategories]; }
 function defaultState(){return {expenses:[],income:[],work:[],workplaces:[],shifts:[],theme:'dark',fortnightStart:'2026-04-13',hourLimit:48,expenseThreshold:1000,incomeThreshold:0,singleExpenseThreshold:100,customCategories:defaultCategoryList()};}
 function loadState(){
   try{ const raw=localStorage.getItem(KEY); if(!raw) return defaultState(); const p=JSON.parse(raw); return {
@@ -145,7 +150,7 @@ function renameCategory(oldName,newName){
   const next=tidyCategory(newName);
   if(!next) return;
   state.customCategories=normalizeCategories((state.customCategories||[]).map(x=>x===oldName?next:x));
-  state.expenses=state.expenses.map(x=>({...x, category:(x.category===oldName?next:x.category)}));
+  state.expenses=state.expenses.map(x=>x.category===oldName ? {...x,category:next,categoryConfirmed:true} : x);
   afterChange(false);
 }
 function deleteCategory(name){
@@ -184,21 +189,31 @@ function renderReport(){
   const category=el.reportCategory.value;
   const rows=state.expenses.filter(x=>x.date.startsWith(period) && (category==='__all__' || (x.category||'Other')===category));
   gid('reportReceived').textContent=money(balances.received);
-  gid('reportClosing').textContent=money(balances.closing);
   el.reportTotal.textContent=money(sum(rows.map(x=>x.amount)));
   el.reportCount.textContent=String(rows.length);
   const breakdown=Object.entries(rows.reduce((a,x)=>{const c=x.category||'Other'; a[c]=(a[c]||0)+Number(x.amount||0); return a;},Object.create(null))).sort((a,b)=>b[1]-a[1]);
   el.reportBreakdown.innerHTML=breakdown.length ? breakdown.map(([c,t])=>`<div class="item"><div class="itemMain"><div class="itemTitle">${esc(c)}</div></div><div class="itemValue">${esc(money(t))}</div></div>`).join('') : '<div class="empty">No matching expenses.</div>';
 }
 
+function devicePalette(){
+  const value = localStorage.getItem(paletteKey);
+  return paletteNames.includes(value) ? value : 'forest';
+}
+function setDevicePalette(value){
+  if (!paletteNames.includes(value)) return;
+  localStorage.setItem(paletteKey, value);
+  applyTheme();
+}
 function applyTheme(){
-  document.body.classList.remove('light','dark');
-  document.body.classList.add(state.theme==='light' ? 'light' : 'dark');
-  const btn = gid('themeToggleBtn') || gid('toggleThemeBtn');
-  if(btn){
-    btn.textContent = state.theme==='light' ? 'Use dark theme' : 'Use light theme';
-    document.querySelector('meta[name="theme-color"]').content=state.theme==='light'?'#f3f5f0':'#132421';
-  }
+  const mode = state.theme === 'light' ? 'light' : 'dark';
+  const root = document.documentElement;
+  root.dataset.mode = mode;
+  root.dataset.palette = devicePalette();
+  document.body.classList.toggle('light', mode === 'light');
+  document.body.classList.toggle('dark', mode === 'dark');
+  gid('themeToggleBtn').textContent = mode === 'light' ? 'Use dark theme' : 'Use light theme';
+  for (const radio of gid('paletteChoices').querySelectorAll('input')) radio.checked = radio.value === root.dataset.palette;
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
 }
 function setTab(tab){
   activeTab=tab;
@@ -215,88 +230,59 @@ function setTab(tab){
 }
 
 function parseSmartInput(raw){
-  const text=(raw||'').trim();
-  if(!text) return null;
-  const tokens=text.split(/\s+/);
-  const first=(tokens[0]||'').toLowerCase();
-  const incomeWords=['income','salary','pay','earned','wage'];
-  const workWords=['work','worked','hours','shift'];
-
-  if(incomeWords.includes(first)){
-    const rest=tokens.slice(1);
-    const idx=rest.findIndex(t=>/^[-+]?\d+(?:\.\d+)?$/.test(t));
-    if(idx<0) return {type:'income', error:'Type income like income 100 uber'};
-    const amount=Number(rest[idx]);
-    const label=[...rest.slice(0,idx),...rest.slice(idx+1)].join(' ').trim() || 'Income';
-    return {type:'income', amount, label};
-  }
-
-  if(workWords.includes(first)){
-    const rest=tokens.slice(1);
-    const idx=rest.findIndex(t=>/^[-+]?\d+(?:\.\d+)?$/.test(t));
-    if(idx<0) return {type:'work', error:'Type work like work 7.5 uber'};
-    const hours=Number(rest[idx]);
-    const place=[...rest.slice(0,idx),...rest.slice(idx+1)].join(' ').trim();
-    return {type:'work', hours, place};
-  }
-
-  const match=text.match(/(.+?)\s+([-+]?\d+(?:\.\d+)?)$/);
-  if(!match) return {type:'expense', error:'Type expense like pizza 40'};
-  const before=match[1].trim();
-  const amount=Number(match[2]);
-  if(!before) return {type:'expense', error:'Type expense like pizza 40'};
-  const parts=before.split(/\s+/);
-  if(parts.length>=2){
-    const category=tidyCategory(parts[0]);
-    const item=parts.slice(1).join(' ').trim();
-    return {type:'expense', item:item || category, amount, category, explicitCategory:true};
-  }
-  const item=before;
-  return {type:'expense', item, amount, category:categoryFor(item), explicitCategory:false};
-}
-
-function addSmart(){
-  const parsed=parseSmartInput(el.quickEntry.value);
-  if(!parsed || parsed.error){ renderSmartHint(parsed?.error); return; }
-  const value = parsed.type==='work' ? parsed.hours : parsed.amount;
-  if(!Number.isFinite(value) || (parsed.type==='work' && value<=0)){ renderSmartHint('Enter a valid amount or a positive number of hours.'); return; }
-  if(parsed.type==='expense'){
-    let chosenCat = parsed.category || 'Other';
-    if(parsed.explicitCategory && chosenCat){
-      state.customCategories=normalizeCategories([...(state.customCategories||[]), chosenCat]);
-    }
-    state.expenses.unshift({id:uid(), item:parsed.item, amount:parsed.amount, date:todayISO(), category:chosenCat});
-  } else if(parsed.type==='income'){
-    state.income.unshift({id:uid(), item:parsed.label, amount:parsed.amount, date:todayISO()});
-  } else if(parsed.type==='work'){
-    state.work.unshift({id:uid(), place:parsed.place, hours:parsed.hours, date:todayISO()});
-  }
-  el.quickEntry.value='';
-  renderSmartHint();
-  afterChange(false);
+  return MitoQuickEntry.parse(raw,state.expenses,state.customCategories);
 }
 
 function categoryFor(item){
-  const t=String(item||'').toLowerCase();
-  if (/(beef|chicken|meat|lamb|groc|grocer|rice|onion|dal|veg|vegetable|fruit|milk|egg|oil|fish|salt|spice)/.test(t)) return 'Groceries';
-  if (/(pizza|burger|mcd|kfc|junk|cake|coke|juice|drink|biriyani|nehari|roti|food|ramen|haleem|tehari|biryani|cookies?)/.test(t)) return 'Food';
-  if (/(fuel|rego|car|uber|bus|metro|parking|tyre|service|buscard|metropass)/.test(t)) return 'Car';
-  if (/(chatgpt|gpt|icloud|netflix|spotify|phone|bill|internet|gas|electricity|intbill|phoneplan|belong)/.test(t)) return 'Bills';
-  if (/(rent|bond)/.test(t)) return 'Rent';
-  if (/(shirt|jeans|shoes|pant|tshirt|clothes|jacket)/.test(t)) return 'Clothes';
-  return 'Other';
+  return MitoQuickEntry.categoryFor(item,state.expenses);
 }
 
-function renderSmartHint(msg){
-  if(msg){ el.smartHint.textContent=msg; return; }
-  const parsed=parseSmartInput(el.quickEntry.value);
-  if(!parsed){ el.smartHint.innerHTML='Expense: <b>pizza 40</b> • Income: <b>income 100 uber</b> • Work: <b>work 7.5 uber</b> • Own category: <b>charity car 40</b>'; return; }
-  if(parsed.error){ el.smartHint.textContent=parsed.error; return; }
-  if(parsed.type==='expense') el.smartHint.textContent=`Expense • ${parsed.item} • ${money(parsed.amount)} • Category: ${parsed.category || 'Other'}`;
-  if(parsed.type==='income') el.smartHint.textContent=`Income • ${parsed.label} • ${money(parsed.amount)}`;
-  if(parsed.type==='work') el.smartHint.textContent=`Work • ${parsed.place || 'No place'} • ${parsed.hours.toFixed(1)} hrs`;
+function quickEntryWithCategory(){
+  const entry=parseSmartInput(el.quickEntry.value);
+  const field=gid('quickCategoryField'), selector=gid('quickCategory');
+  const unknown=entry?.type==='expense' && !entry.error && entry.category==='Other' && !entry.explicitCategory;
+  field.hidden=!unknown;
+  if(!unknown){
+    delete field.dataset.item;
+    return entry;
+  }
+  if(field.dataset.item!==entry.item){
+    field.dataset.item=entry.item;
+    const names=normalizeCategories([...defaultCategoryList(), ...state.customCategories]).filter(name=>name!=='Other');
+    selector.replaceChildren(new Option('Other',''), ...names.map(name=>new Option(name,name)));
+  }
+  if(selector.value) return {...entry, category:selector.value, explicitCategory:true};
+  return entry;
 }
 
+function renderSmartHint(message){
+  const entry=quickEntryWithCategory();
+  el.smartHint.textContent=message || (entry && (entry.error || describeQuickEntry(entry))) || '';
+}
+
+function describeQuickEntry(entry){
+  if(entry.type==='work') return `Hours · ${entry.place || 'Work'} · ${entry.hours} h`;
+  if(entry.type==='income') return `Income · ${entry.label} · ${money(entry.amount)}`;
+  return `Expense · ${entry.item} · ${money(entry.amount)} · ${tidyCategory(entry.category)}`;
+}
+
+function addSmart(){
+  const entry=quickEntryWithCategory();
+  if(!entry || entry.error){ renderSmartHint(entry?.error || 'Enter an item and amount.'); return; }
+  const base={id:uid(),date:todayISO()};
+  if(entry.type==='expense'){
+    const category=tidyCategory(entry.category);
+    state.customCategories=normalizeCategories([...state.customCategories,category]);
+    state.expenses.unshift({...base,item:entry.item,amount:entry.amount,category,...(entry.explicitCategory?{categoryConfirmed:true}:{})});
+  }else if(entry.type==='income'){
+    state.income.unshift({...base,item:entry.label,amount:entry.amount});
+  }else{
+    state.work.unshift({...base,place:entry.place,hours:entry.hours});
+  }
+  el.quickEntry.value='';
+  afterChange(false);
+  renderSmartHint(`Added · ${describeQuickEntry(entry)}`);
+}
 
 function filteredRowsForSearch(type, periodRows, periodStart){
   let rows=periodRows;
@@ -324,7 +310,9 @@ function listPeriodLabel(title,defaultLabel,periodStart){
 function render(){
   const ym=shownMonth();
   const monthName=monthLabel(ym);
-  const {opening,spent,received,closing}=MitoLedger.balances(state.expenses,state.income,ym);
+  const {spent,received}=MitoLedger.balances(state.expenses,state.income,ym);
+  const today=todayISO();
+  const net=MitoLedger.balances(state.expenses,state.income,today).closing;
   const currentRange=fortnightRangeFor(shiftDate(todayISO(), fortnightOffset*14),state.fortnightStart);
   const hours=MitoLedger.workSummary(state.work,currentRange);
   const expenseRows=filteredRowsForSearch('expenses',state.expenses.filter(x=>x.date.startsWith(ym)),ym);
@@ -332,17 +320,17 @@ function render(){
   const workRows=filteredRowsForSearch('work',hours.rows,currentRange.start);
   gid('ledgerMonth').value=ym;
   gid('overviewTitle').textContent=monthName;
-  gid('openingCard').textContent=money(opening);
   el.spentCard.textContent=money(spent);
   el.incomeCard.textContent=money(received);
-  el.netCard.textContent=money(closing);
+  el.netCard.textContent=money(net);
+  gid('netAsOf').textContent='Through '+new Date(today+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
   const expenseLimit=Number(state.expenseThreshold ?? 1000);
   el.spentCard.classList.toggle('spentOver',spent>expenseLimit);
   el.spentCard.classList.toggle('spentSafe',spent<=expenseLimit);
   el.incomeCard.classList.toggle('incomeGood',received>=state.incomeThreshold);
   el.incomeCard.classList.toggle('incomeLow',received<state.incomeThreshold);
-  el.netCard.classList.toggle('netPositive',closing>=0);
-  el.netCard.classList.toggle('netNegative',closing<0);
+  el.netCard.classList.toggle('netPositive',net>=0);
+  el.netCard.classList.toggle('netNegative',net<0);
   gid('expensePeriodLabel').textContent=listPeriodLabel('Entries',monthName,ym);
   gid('incomePeriodLabel').textContent=listPeriodLabel('Receipts',monthName,ym);
 
@@ -380,6 +368,7 @@ function buildBackupObject(){
       shifts:state.shifts,
       workplaces:state.workplaces,
       theme:state.theme,
+      palette:devicePalette(),
       fortnightStart:state.fortnightStart,
       hourLimit:state.hourLimit,
       expenseThreshold:state.expenseThreshold,
@@ -562,7 +551,7 @@ function normalizeExpense(x){
   const amount=Number(x?.amount);
   const date=normalizeDateValue(x?.date);
   if(!item || x.amount == null || x.amount === '' || !isFinite(amount) || !validISO(date)) return null;
-  return {id:String(x?.id||uid()), item, amount, date, category:tidyCategory(x?.category || categoryFor(item))};
+  return {id:String(x?.id||uid()), item, amount, date, category:tidyCategory(x?.category || categoryFor(item)), ...(x?.categoryConfirmed===true ? {categoryConfirmed:true} : {})};
 }
 function normalizeIncome(x){
   const amount=Number(x?.amount);
@@ -633,7 +622,7 @@ function mergeCategoriesFromControls(){
   const mergeIn=tidyCategory(el.mergeFromCategory?.value||'');
   const keep=tidyCategory(el.mergeToCategory?.value||'');
   if(!keep || !mergeIn || keep===mergeIn) return;
-  state.expenses=state.expenses.map(x=>({ ...x, category: tidyCategory(x.category||'Other')===mergeIn ? keep : x.category }));
+  state.expenses=state.expenses.map(x=>tidyCategory(x.category||'Other')===mergeIn ? {...x,category:keep,categoryConfirmed:true} : x);
   const currentCats=normalizeCategories(state.expenses.map(x=>x.category).concat(state.customCategories||[]));
   state.customCategories=normalizeCategories(currentCats.filter(c=>c!==mergeIn).concat([keep]));
   afterChange(false);

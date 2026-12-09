@@ -34,6 +34,7 @@ function mergeImportedData(data) {
     if (data[key] != null && data[key] !== '' && Number.isFinite(value) && (key==='hourLimit' ? value>0 : value>=0)) updated[key] = value;
   }
   if (Array.isArray(data.customCategories)) updated.customCategories = normalizeCategories([...state.customCategories,...data.customCategories]);
+  if (data.palette !== undefined) setDevicePalette(data.palette);
   Object.assign(state,updated);
   MitoCalendar.reconcile(state);
   refreshSettings();
@@ -50,6 +51,7 @@ function importJsonText(raw) {
     ...data.settings,
     customCategories: data.customCategories ?? data.categories,
     theme: data.theme ?? data.settings?.theme,
+    palette: data.palette ?? data.settings?.palette,
     fortnightStart: data.fortnightStart ?? data.fortnight_anchor ?? data.settings?.fortnightStart,
     hourLimit: data.hourLimit ?? data.workHourLimit ?? data.settings?.hourLimit,
     expenseThreshold: data.expenseThreshold ?? data.monthlyExpenseThreshold ?? data.settings?.expenseThreshold,

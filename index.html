@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Mito</title>
 
-  <meta name="theme-color" content="#14181d" />
+  <meta name="theme-color" content="#132421" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon-192.png" />
 
@@ -35,6 +35,25 @@
           <button class="miniBtn" id="searchCloseBtn" type="button" aria-label="Close search">✕</button>
         </div>
 
+    <section class="card quickCard" aria-labelledby="quickHeading">
+      <h2 id="quickHeading"><label for="quickEntry">Quick entry</label></h2>
+      <div class="quickWrap">
+        <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp" enterkeyhint="done" autocomplete="off">
+        <button class="enterBtn" id="addSmartBtn" type="button">Save</button>
+      </div>
+      <p class="quickSub" id="quickHelp">Enter an item and amount. Add <b>I</b> for income or <b>H</b> for hours.</p>
+      <label class="field quickCategory" id="quickCategoryField" hidden>Category for this item
+        <select class="input" id="quickCategory"></select>
+      </label>
+      <div class="hint" id="smartHint" aria-live="polite"></div>
+    </section>
+
+    <section class="card netHero" aria-labelledby="netHeading">
+      <h2 class="statLabel" id="netHeading">Net left</h2>
+      <div class="statValue" id="netCard">$0.00</div>
+      <p class="small" id="netAsOf"></p>
+    </section>
+
     <section id="financeOverview" aria-label="Monthly finances">
     <div class="panelHeader ledgerHeading">
       <h2 class="panelTitle" id="overviewTitle">Monthly overview</h2>
@@ -46,25 +65,10 @@
       </div>
     </div>
     <div class="cards" aria-label="Monthly balances">
-      <div class="card"><div class="statLabel">Carried in</div><div class="statValue" id="openingCard">$0.00</div></div>
-      <div class="card"><div class="statLabel">Income received</div><div class="statValue" id="incomeCard">$0.00</div></div>
-      <div class="card"><div class="statLabel">Spent</div><div class="statValue spentSafe" id="spentCard">$0.00</div></div>
-      <div class="card"><div class="statLabel">Closing balance</div><div class="statValue" id="netCard">$0.00</div></div>
+      <div class="card"><div class="statLabel">Monthly spending</div><div class="statValue spentSafe" id="spentCard">$0.00</div></div>
+      <div class="card"><div class="statLabel">Monthly income</div><div class="statValue" id="incomeCard">$0.00</div></div>
     </div>
     </section>
-
-    <div class="card quickCard">
-      <div class="entryHead"><div><h2 id="entryHeading">Expense entries</h2><p id="entryDescription">Record a purchase and the date you paid.</p></div>
-        <button class="enterBtn" id="addEntryBtn">Add expense</button></div>
-      <details class="quickDetails"><summary>Quick entry</summary>
-      <div class="quickSub">Enter an item and amount, or start with “income” or “work”. To set a category, type it first, as in “charity car 40”.</div>
-      <div class="quickWrap">
-        <input id="quickEntry" class="quickInput" aria-label="Quick entry" placeholder="e.g. pizza 40" />
-        <button class="enterBtn" id="addSmartBtn">Enter</button>
-      </div>
-      <div class="hint" id="smartHint" aria-live="polite"></div>
-      </details>
-    </div>
 
     <div class="panel" id="expensePanel">
 
@@ -108,6 +112,10 @@
       <div class="list" id="workList"></div>
     </div>
     <section class="panel hidden" id="calendarPanel" aria-label="Shift calendar"></section>
+    <div class="manualEntry">
+      <div class="entryHead"><p id="entryDescription">Choose a date or category.</p>
+        <button class="sheetBtn alt" id="addEntryBtn" type="button">Add expense</button></div>
+    </div>
   </main>
 
   <nav class="nav" aria-label="Main navigation">
@@ -137,7 +145,6 @@
       </div>
       <div class="section reportGrid">
         <div class="reportCard"><div class="small">Income received in period</div><div class="reportBig" id="reportReceived">$0.00</div></div>
-        <div class="reportCard"><div class="small">Closing balance across all categories</div><div class="reportBig" id="reportClosing">$0.00</div></div>
         <div class="reportCard"><div class="small">Spent in selected categories</div><div class="reportBig" id="reportTotal">$0.00</div></div>
         <div class="reportCard"><div class="small">Matching expenses</div><div class="reportBig" id="reportCount">0</div></div>
         <div class="reportCard"><div class="small">Breakdown</div><div id="reportBreakdown" class="list"></div></div>
@@ -149,7 +156,17 @@
     <div class="sheet">
       <div class="sheetHead"><div class="sheetTitle">Settings</div><button class="iconBtn" id="closeSettings">✕</button></div>
       <div id="syncPanel" class="section"></div>
-      <div class="section settingsTheme"><h4>Appearance</h4><button class="sheetBtn alt" id="themeToggleBtn">Switch theme</button></div>
+      <div class="section settingsTheme">
+        <div class="appearanceHead"><h4>Appearance</h4><button type="button" class="sheetBtn alt" id="themeToggleBtn">Use light theme</button></div>
+        <fieldset class="paletteChoices" id="paletteChoices">
+          <legend>Color palette for this device</legend>
+          <div class="paletteGrid">
+            <label class="forestChoice"><input type="radio" name="palette" value="forest" checked>Forest</label>
+            <label class="oceanChoice"><input type="radio" name="palette" value="ocean">Ocean</label>
+            <label class="plumChoice"><input type="radio" name="palette" value="plum">Plum</label>
+          </div>
+        </fieldset>
+      </div>
       <div class="section">
         <h4>Fortnight</h4>
         <div class="field"><label>Fortnight start date</label><input class="input" type="date" id="fortnightStart"></div>
@@ -211,6 +228,7 @@
   </div>
 
   <script src="ledger.js"></script>
+  <script src="quick-entry.js"></script>
   <script src="calendar.js"></script>
   <script src="sync.js"></script>
   <script src="ui.js"></script>

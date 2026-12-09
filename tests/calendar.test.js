@@ -59,3 +59,25 @@ test('invalid imports cannot generate work or income', () => {
     assert.equal(calendar.normalizeShift({...shift,...bad}),null);
   }
 });
+
+test('finishing, editing and paying two shifts on one date keeps their ledgers independent', () => {
+  const morning = {...shift,id:'am',start:'07:00',end:'11:00',breakMinutes:0,status:'finished',payment:{date:'2026-02-05',amount:112}};
+  const evening = {...shift,id:'pm',start:'16:00',end:'20:30',breakMinutes:0,status:'scheduled',rate:0};
+  const data = {shifts:[morning,evening],work:[],income:[]};
+  calendar.reconcile(data);
+  assert.deepEqual(data.work.map(row=>row.shiftId),['am']);
+  evening.status = 'finished';
+  calendar.reconcile(data);
+  assert.deepEqual(data.work.map(row=>[row.shiftId,row.date,row.hours]),[['am',shift.date,4],['pm',shift.date,4.5]]);
+  assert.deepEqual(data.income.map(row=>[row.shiftId,row.amount]),[['am',112]]);
+  evening.end = '21:00';
+  evening.payment = {date:'2026-02-12',amount:145};
+  calendar.reconcile(data);
+  assert.deepEqual(data.work.map(row=>row.hours),[4,5]);
+  assert.deepEqual(data.income.map(row=>[row.shiftId,row.amount]),[['am',112],['pm',145]]);
+  morning.payment = null;
+  morning.status = 'cancelled';
+  calendar.reconcile(data);
+  assert.deepEqual(data.work.map(row=>row.shiftId),['pm']);
+  assert.deepEqual(data.income.map(row=>row.shiftId),['pm']);
+});

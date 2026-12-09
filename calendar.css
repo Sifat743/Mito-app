@@ -8,12 +8,14 @@
 .cal-section.card { padding: clamp(.85rem, 3vw, 1.25rem); }
 .cal-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .15rem; }
 .cal-weekday { padding: .5rem 0; color: var(--muted); font-size: .78rem; text-align: center; font-weight: 700; }
-.cal-day { position: relative; min-height: 44px; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: .6rem; font-weight: 600; }
+.cal-day { display:grid; grid-template-rows:1.35rem .9rem; align-content:center; justify-items:center; align-items:center; padding:0; min-height: 44px; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: .6rem; font-weight: 600; }
 .cal-day[aria-current="date"] { border-color: var(--accent); }
 .cal-day[aria-pressed="true"], .cal-filters [aria-pressed="true"] { background: var(--accent); color: var(--accentText); }
-.cal-dot { position: absolute; width: 5px; height: 5px; bottom: 4px; left: calc(50% - 2.5px); background: currentColor; border-radius: 50%; }
+.cal-count { display:inline-block; line-height:.9rem; padding:0 .3rem; border-radius:1rem; font-weight:700; font-size:.68rem; background:var(--accent); color:var(--accentText); }
+.cal-day[aria-pressed="true"] .cal-count { background:var(--accentText); color:var(--accent); }
 .cal-meta { display: block; color: var(--muted); margin: .25rem 0 0; font-size: .84rem; line-height: 1.45; }
 .cal-list { display: grid; gap: .45rem; }
+.cal-agenda-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; }
 .cal-shift { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: .65rem; text-align: left; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: .8rem .9rem; overflow-wrap: anywhere; }
 .cal-shift strong { font-size: .98rem; }
 .cal-row-end { text-align: right; flex-shrink: 0; }
@@ -42,6 +44,11 @@
 .cal-form .cal-check { display:flex; align-items:center; gap:.6rem; min-height:40px; }
 .cal-check input { width:1.15rem; height:1.15rem; flex-shrink:0; }
 .cal-preview { display:block; padding:.7rem; border-radius:.7rem; background:var(--card2); color:var(--text); font-size:.87rem; line-height:1.5; }
+.cal-preview[hidden], .cal-estimate:empty { display:none; }
+.cal-estimate { display:block; font-size:.87rem; color:var(--text); }
+.cal-save { display:flex; flex-wrap:wrap; gap:.5rem; }
+.cal-day-schedule h3 { font-size:.9rem; margin:.3rem 0; }
+.cal-day-schedule ul { padding-inline-start:1.2rem; margin:.3rem 0; color:var(--muted); font-size:.86rem; overflow-wrap:anywhere; }
 .cal-detail { margin:0; }
 .cal-detail > div { display:flex; align-items:baseline; justify-content:space-between; gap:.8rem; padding:.5rem 0; border-bottom:1px solid var(--border); }
 .cal-detail dd { text-align:right; }
