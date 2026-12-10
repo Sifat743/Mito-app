@@ -181,7 +181,7 @@ h1,h2,h3,p { margin:0; }
 .card, .fortRow, .item, .empty { border-radius:1rem; }
 .cards .card { padding:clamp(.8rem,2vw,1.15rem); min-width:0; }
 .netHero { margin:.85rem 0 clamp(1.2rem,3vw,1.8rem); padding:clamp(1rem,3vw,1.6rem); border-radius:1.15rem; background:var(--hero); color:var(--heroText); }
-.netHero .statLabel, .netHero #netAsOf { color:var(--heroMuted); }
+.netHero .statLabel, .netHero .small { color:var(--heroMuted); }
 .netHero #netCard { font-size:clamp(1.95rem,5vw,3.1rem); margin:.12rem 0; }
 .statLabel { font-size:.85rem; font-weight:550; color:var(--muted); }
 .statValue { line-height:1.2; letter-spacing:-.045em; font-size:clamp(1.2rem,3.2vw,1.85rem); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
@@ -217,7 +217,7 @@ body.light .spentOver,body.light .incomeLow { color:#972c2e; }
 #workListPeriod { margin-bottom:.5rem; }
 [data-view=calendar] .quickCard, [data-view=calendar] .netHero, [data-view=calendar] .manualEntry, [data-view=work] .netHero, [data-view=calendar] #financeOverview, [data-view=work] #financeOverview, [data-view=calendar] #searchToggleBtn { display:none; }
 .nav { width:min(100%,58rem); z-index:20; padding:.55rem clamp(.55rem,4vw,2.5rem) calc(.55rem + env(safe-area-inset-bottom)); background:var(--bg); backdrop-filter:none; }
-.navGrid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.28rem; border:1px solid var(--border); background:var(--card); padding:.25rem; border-radius:1rem; }
+.navGrid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:.15rem; border:1px solid var(--border); background:var(--card); padding:.25rem; border-radius:1rem; }
 .tab { border-radius:.73rem; color:var(--muted); padding:.55rem .15rem; font-weight:650; font-size:.91rem; background:transparent; }
 .sheet { max-width:40rem; overscroll-behavior-y:contain; padding:1rem clamp(.85rem,3vw,1.45rem) calc(1.1rem + env(safe-area-inset-bottom)); }
 .sheetTitle { font-size:1.25rem; }
@@ -257,3 +257,33 @@ body.light .spentOver,body.light .incomeLow { color:#972c2e; }
   #weeklyHours { grid-template-columns:1fr; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition-duration:0s !important; } }
+
+[data-view=home] .manualEntry, [data-view=home] #financeOverview, [data-view=home] #searchToggleBtn { display:none; }
+#homePanel { margin-top:0; }
+.dashHeading, .dashSectionHeading, .quickEntryHead, .upcomingRow { display:flex; justify-content:space-between; align-items:center; gap:.7rem; }
+.dashHeading h2 { font-size:clamp(1.55rem,4.5vw,2.2rem); font-weight:680; letter-spacing:-.045em; line-height:1.1; margin:0; }
+#dashDates { margin:.32rem 0 0; }
+#dashboardRange { width:auto; flex-shrink:0; padding:.55rem .6rem; font-size:.9rem; }
+.dashMetrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.48rem; margin:1rem 0; }
+.dashMetrics .netHero { grid-column:1/-1; margin:0; }
+.dashMetrics .netHero h3,.dashMetrics .netHero p { margin:0; }
+.dashMetric { display:grid; align-content:start; gap:.22rem; min-width:0; text-align:left; color:var(--text); padding:clamp(.55rem,2vw,1rem); }
+.dashMetric strong { font-variant-numeric:tabular-nums; font-size:clamp(1rem,3.5vw,1.5rem); letter-spacing:-.035em; overflow-wrap:anywhere; }
+.dashMetric .statLabel { line-height:1.35; }
+.dashMetric:hover,.dashMetric[aria-expanded=true] { border-color:var(--accent); }
+.dashSectionHeading h3 { margin:0; font-size:1.15rem; letter-spacing:-.025em; }
+.dashUpcoming,.dashDetail { margin:1.2rem 0; }
+.dashSectionHeading { margin-bottom:.6rem; }
+.dashScroll { max-height:24rem; max-height:min(24rem,48dvh); overflow-y:auto; padding:.2rem; }
+.upcomingRow { width:100%; padding:.65rem .85rem; text-align:left; color:var(--text); background:var(--card); border:1px solid var(--border); border-radius:.85rem; }
+.upcomingRow strong { overflow-wrap:anywhere; }
+.upcomingRow .small { display:block; font-size:.78rem; }
+.upcomingTime { text-align:right; font-weight:650; font-variant-numeric:tabular-nums; }
+#dashboardReviewShifts { margin-top:.55rem; }
+.quickEntryHead { margin:0 0 .55rem; }
+.quickEntryHead #quickHeading { margin:0; }
+#quickType { color:var(--text); font-size:.87rem; min-height:36px; background:var(--card2); border:1px solid var(--border); padding:.3rem .5rem; }
+@media (max-width:420px) {
+  .tab { font-size:.8rem; }
+  .dashMetric .statLabel { font-size:.78rem; }
+}

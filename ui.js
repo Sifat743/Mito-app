@@ -8,7 +8,7 @@ function refreshSettings() {
 }
 
 function updateEntryHeading() {
-  if (activeTab === 'calendar') return;
+  if (activeTab === 'calendar' || activeTab === 'home') return;
   const copy = {
     expense: ['Choose a date or category.', 'Add expense'],
     income: ['Choose the date you received the money.', 'Add income'],
@@ -22,7 +22,7 @@ function openEntryEditor(type, id) {
   if (id != null && !existing) return;
   if (existing?.shiftId) {
     setTab('calendar');
-    MitoCalendar.openShift(existing.shiftId);
+    MitoCalendar.openShift(existing.shiftId,true);
     return;
   }
   const isWork = type === 'work';
@@ -129,6 +129,7 @@ function setupInterface() {
   const refreshDate = () => {
     const now = todayISO();
     if (lastDay !== now) { lastDay = now; render(); }
+    else if (activeTab === 'home' && !document.hidden) MitoDashboard.refreshUpcoming();
   };
   window.addEventListener('focus', refreshDate);
   document.addEventListener('visibilitychange',refreshDate);

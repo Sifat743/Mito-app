@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { balances, fortnight, shiftDate, validDate, workSummary } = require('../ledger.js');
+const { balances, dashboardTotals, fortnight, shiftDate, validDate, workSummary } = require('../ledger.js');
 
 test('a fortnight includes its 14 dates across DST, even before the anchor', () => {
   const anchor = '2026-04-13';
@@ -55,4 +55,18 @@ test('net left through today includes prior months and excludes later entries in
   assert.equal(balances(expense, income, '2026-11-30').closing, 40);
   assert.equal(balances(expense, income, '2026-12-10').closing, 25);
   assert.equal(balances(expense, income, '2027-01-01').closing, 325);
+});
+
+test('dashboard income, expenses, confirmed hours and net use one inclusive date range', () => {
+  const expenses = [
+    {date:'2026-01-02',amount:9000}, {date:'2026-02-01',amount:1.005},
+    {date:'2026-02-06',amount:-0.005}, {date:'2026-02-08',amount:80}
+  ];
+  const income = [{date:'2026-02-07',amount:101.50},{date:'2026-02-08',amount:5000}];
+  const work = [{date:'2026-02-01',hours:7.25},{date:'2026-02-07',hours:2},{date:'2026-02-09',hours:11}];
+  assert.deepEqual(dashboardTotals(expenses,income,work,'2026-02-01','2026-02-07'),
+    {income:101.50,expenses:1,hours:9.25,net:100.50});
+  assert.deepEqual(dashboardTotals(expenses,income,work,'','2026-02-07'),
+    {income:101.50,expenses:9001,hours:9.25,net:-8899.50});
+  assert.equal(balances(expenses,income,'2026-02-07').closing,-8899.50);
 });

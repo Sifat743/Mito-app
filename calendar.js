@@ -2,6 +2,7 @@
 const MitoCalendar = (() => {
   'use strict';
 
+  const ledger = typeof module !== 'undefined' && module.exports ? require('./ledger') : MitoLedger;
   const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
   const states = ['scheduled', 'finished', 'cancelled'];
   const statusNames = {scheduled: 'Scheduled', finished: 'Awaiting pay', cancelled: 'Cancelled'};
@@ -93,7 +94,7 @@ const MitoCalendar = (() => {
   }
 
   let selectedDate = '';
-  let view = 'month';
+  let view = 'day';
   let month = '';
   let root;
   let dialog;
@@ -104,11 +105,14 @@ const MitoCalendar = (() => {
   const findJob = id => state.workplaces.find(j => j.id === id);
   const monthName = ym => new Date(ym + '-01T12:00:00').toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
   const dayName = day => new Date(day + 'T12:00:00').toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+  const dateFormat = new Intl.DateTimeFormat(undefined, {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+  const fullDate = day => dateFormat.format(new Date(day + 'T12:00:00'));
   const duration = minutes => (Math.floor(minutes / 60) ? Math.floor(minutes / 60) + 'h' : '') +
     (minutes % 60 ? (minutes >= 60 ? ' ' : '') + (minutes % 60) + 'm' : '') || '0h';
   const payroll = s => s.payment ? 'Paid' : statusNames[s.status];
-  const endDate = s => s.end < s.start ? shiftDate(s.date, 1) : s.date;
-  const ended = s => new Date(endDate(s) + 'T' + s.end + ':00') <= new Date();
+  const endDate = s => s.end < s.start ? ledger.shiftDate(s.date, 1) : s.date;
+  const finishTime = s => Date.parse(endDate(s) + 'T' + s.end + ':00');
+  const ended = (s, now = new Date()) => finishTime(s) <= now;
   const sorted = rows => [...rows].sort((a,b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
 
   function actionButton(action, label, id = '', primary = false) {
@@ -140,11 +144,10 @@ const MitoCalendar = (() => {
         selectedDate = key;
         view = 'day';
         updateView('[data-cal="day"][data-key="' + key + '"]');
-        shiftForm();
       }
-      if (cal === 'month' || cal === 'unpaid') {
-        view = cal;
-        updateView('[data-cal="' + cal + '"]');
+      if (['selected','month','all','unpaid','confirm'].includes(cal)) {
+        view = cal === 'selected' ? 'day' : cal;
+        updateView(cal === 'month' ? '#cal-agenda-heading' : '[data-cal="' + cal + '"]');
       }
       if (cal === 'prev' || cal === 'next' || cal === 'today') {
         if (cal === 'today') {
@@ -154,7 +157,6 @@ const MitoCalendar = (() => {
           month = monthShift(month, cal === 'prev' ? -1 : 1);
           selectedDate = month + '-01';
         }
-        if (view === 'unpaid') view = 'month';
         updateView('[data-cal="' + cal + '"]');
       }
     });
@@ -165,29 +167,55 @@ const MitoCalendar = (() => {
     root.querySelector(selector)?.focus({preventScroll:true});
   }
 
-  function monthGrid(items) {
+  function reviewPastShifts() {
+    view = 'confirm';
+    updateView('#cal-agenda-heading');
+  }
+
+  function groupByStartDate(rows) {
+    const days = new Map();
+    for (const shift of sorted(rows)) {
+      if (!days.has(shift.date)) days.set(shift.date, []);
+      days.get(shift.date).push(shift);
+    }
+    return days;
+  }
+
+  function shiftsOnDay(days, day) {
+    const previous = days.get(shiftDate(day, -1)) || [];
+    const overnight = previous.filter(shift => shift.end < shift.start && shift.end !== '00:00');
+    return overnight.concat(days.get(day) || []);
+  }
+
+  function monthGrid(shiftsByDate) {
     const first = new Date(month + '-01T12:00:00');
     const offset = (first.getDay() + 6) % 7;
     const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-    const counts = new Map();
-    for (const shift of items) {
-      if (shift.status !== 'cancelled') counts.set(shift.date, (counts.get(shift.date) || 0) + 1);
-    }
     const labels = ['M','T','W','T','F','S','S'].map(d => `<span class="cal-weekday" aria-hidden="true">${d}</span>`).join('');
     let html = labels + '<span aria-hidden="true"></span>'.repeat(offset);
     for (let d = 1; d <= days; d++) {
       const day = month + '-' + pad(d);
-      const count = counts.get(day) || 0;
-      html += `<button type="button" class="cal-day" data-cal="day" data-key="${day}" aria-label="${attr(dayName(day))}, ${count} ${count === 1 ? 'shift' : 'shifts'}. Add a shift."
+      const count = shiftsOnDay(shiftsByDate,day).length;
+      html += `<button type="button" class="cal-day" data-cal="day" data-key="${day}" aria-label="${attr(fullDate(day))}, ${count} ${count === 1 ? 'shift' : 'shifts'}"
         ${day === todayISO() ? 'aria-current="date"' : ''} tabindex="${day === selectedDate ? '0' : '-1'}" aria-pressed="${view === 'day' && day === selectedDate}"><span>${d}</span>${count ? `<small class="cal-count" aria-hidden="true">${count}</small>` : ''}</button>`;
     }
-    return `<div class="cal-grid" role="group" aria-label="Choose a date to add a shift. Use arrow keys to move between dates.">${html}</div>`;
+    return `<div class="cal-grid" role="group" aria-label="Choose a date to see its shifts. Use arrow keys to move between dates.">${html}</div>`;
   }
 
-  function shiftRow(shift) {
+  function shiftRow(shift, showStartDate = true) {
     return `<button class="cal-shift" data-cal="shift" data-key="${attr(shift.id)}" type="button">
-      <span><strong>${esc(shift.place)}</strong><span class="cal-meta">${esc(dayName(shift.date))} · ${shift.start}–${shift.end}${shift.end < shift.start ? ' (+1 day)' : ''}</span></span>
+      <span><strong>${esc(shift.place)}</strong><span class="cal-meta">${showStartDate ? esc(dayName(shift.date)) + ' · ' : ''}${shift.start}–${shift.end}${shift.end < shift.start ? ' (+1 day)' : ''}</span></span>
       <span class="cal-row-end"><span class="cal-status" data-state="${shift.payment ? 'paid' : shift.status}">${payroll(shift)}</span><span class="cal-meta">${duration(paidMinutes(shift))}</span></span></button>`;
+  }
+
+  function timeline(days) {
+    if (!days.size) return '<div class="empty">No shifts recorded yet.</div>';
+    const groups = Array.from(days, ([date, shifts]) => `
+      <section class="cal-timeline-day">
+        <h4><time datetime="${date}">${esc(fullDate(date))}</time></h4>
+        <div class="cal-list">${shifts.map(shift => shiftRow(shift,false)).join('')}</div>
+      </section>`).join('');
+    return `<div class="cal-timeline" role="region" aria-label="Shifts in chronological order" tabindex="0">${groups}</div>`;
   }
 
   function summary(items) {
@@ -218,17 +246,60 @@ const MitoCalendar = (() => {
     if (!root) return;
     if (!selectedDate) selectedDate = todayISO();
     if (!month) month = selectedDate.slice(0,7);
-    const items = state.shifts.filter(s => s.date.startsWith(month));
+    const timelineScroll = root.querySelector('.cal-timeline')?.scrollTop ?? 0;
+    const days = groupByStartDate(state.shifts);
+    const monthShifts = state.shifts.filter(s => s.date.startsWith(month));
     const unpaid = state.shifts.filter(s => s.status === 'finished' && !s.payment);
-    const shown = sorted(view === 'unpaid' ? unpaid : view === 'day' ? items.filter(s => s.date === selectedDate) : items);
-    const heading = view === 'unpaid' ? 'Awaiting pay · all dates' : view === 'day' ? dayName(selectedDate) + ' · ' + shown.length + (shown.length === 1 ? ' shift' : ' shifts') : 'Shifts this month';
-    root.innerHTML = `<div class="cal-header"><h2>Shift calendar</h2><div class="cal-actions">${actionButton('jobs','Workplaces')}${actionButton('add','Add shift','',true)}</div></div>
-      <section class="card cal-section"><div class="cal-month-header"><h3 aria-live="polite">${esc(monthName(month))}</h3><div class="cal-actions">
-      <button class="miniBtn" type="button" data-cal="prev" aria-label="Previous calendar month">‹</button>${actionButton('today','Today')}<button class="miniBtn" type="button" data-cal="next" aria-label="Next calendar month">›</button></div></div>${monthGrid(items)}</section>
-      <div class="cal-filters">${actionButton('month','Month agenda')}${actionButton('unpaid','Awaiting pay (' + unpaid.length + ')')}</div>
-      <section class="cal-section"><div class="cal-agenda-head"><h3 aria-live="polite" tabindex="-1" id="cal-agenda-heading">${esc(heading)}</h3>${view === 'day' && shown.length ? actionButton('add','Add another shift') : ''}</div>${shown.length ? '<div class="cal-list">' + shown.map(shiftRow).join('') + '</div>' :
-        '<div class="empty">' + (view === 'unpaid' ? 'All completed shifts have been paid.' : 'No shifts scheduled for this ' + (view === 'day' ? 'day.' : 'month.')) + '</div>'}</section>${summary(items)}`;
-    for (const key of ['month','unpaid']) root.querySelector('[data-cal="' + key + '"]').setAttribute('aria-pressed', String(view === key));
+    const now = new Date();
+    const unconfirmed = state.shifts.filter(s => s.status === 'scheduled' && ended(s,now));
+    const calendarVisible = view === 'day' || view === 'month';
+    const modes = [['selected','Calendar'],['all','All shifts']];
+    if (unconfirmed.length || view === 'confirm') modes.push(['confirm',`Confirm hours (${unconfirmed.length})`]);
+    if (unpaid.length || view === 'unpaid') modes.push(['unpaid',`Awaiting pay (${unpaid.length})`]);
+    const filters = modes.map(([action,label]) => actionButton(action,label)).join('');
+    const calendar = calendarVisible ? `<section class="card cal-section"><div class="cal-month-header">
+      <h3 aria-live="polite">${esc(monthName(month))}</h3><div class="cal-actions">
+      <button class="miniBtn" type="button" data-cal="prev" aria-label="Previous calendar month">‹</button>
+      ${actionButton('today','Today')}<button class="miniBtn" type="button" data-cal="next" aria-label="Next calendar month">›</button></div></div>${monthGrid(days)}</section>` : '';
+
+    let heading, agenda;
+    if (view === 'all') {
+      heading = `${state.shifts.length} ${state.shifts.length === 1 ? 'shift' : 'shifts'}`;
+      agenda = timeline(days);
+    } else {
+      let shown, empty;
+      if (view === 'day') {
+        shown = shiftsOnDay(days, selectedDate);
+        heading = fullDate(selectedDate);
+        empty = 'No shifts on this day.';
+      } else if (view === 'month') {
+        shown = sorted(monthShifts);
+        heading = 'Shifts this month';
+        empty = 'No shifts scheduled this month.';
+      } else if (view === 'confirm') {
+        shown = unconfirmed.sort((a,b) => finishTime(b) - finishTime(a));
+        heading = 'Shifts awaiting confirmation';
+        empty = 'All past shifts have been reviewed.';
+      } else {
+        shown = sorted(unpaid);
+        heading = 'Awaiting pay';
+        empty = 'All completed shifts have been paid.';
+      }
+      agenda = shown.length ? `<div class="cal-list">${shown.map(s => shiftRow(s,view !== 'day' || s.date !== selectedDate)).join('')}</div>`
+        : `<div class="empty">${empty}</div>`;
+    }
+    const add = actionButton('add','Add shift','',true);
+    root.innerHTML = `<div class="cal-header"><h2>Shift calendar</h2><div class="cal-actions">${actionButton('jobs','Workplaces')}${view === 'day' ? '' : add}</div></div>
+      <div class="cal-filters" role="group" aria-label="Shift views">${filters}</div>
+      ${calendar}
+      <section class="cal-section"><div class="cal-agenda-head"><h3 aria-live="polite" tabindex="-1" id="cal-agenda-heading">${esc(heading)}</h3>${view === 'day' ? add : ''}</div>${agenda}</section>
+      ${calendarVisible ? `<div class="cal-calendar-tools">${view === 'day' ? actionButton('month','View month agenda') : actionButton('selected','View selected day')}</div>${summary(monthShifts)}` : ''}`;
+    for (const button of root.querySelectorAll('.cal-filters button')) {
+      const mode = button.dataset.cal === 'selected' ? 'day' : button.dataset.cal;
+      button.setAttribute('aria-pressed', String(view === mode || (mode === 'day' && view === 'month')));
+    }
+    const list = root.querySelector('.cal-timeline');
+    if (list) list.scrollTop = timelineScroll;
   }
 
   function showDialog(title, html, setup) {
@@ -238,8 +309,11 @@ const MitoCalendar = (() => {
       dialog.setAttribute('aria-labelledby','cal-title');
       document.body.append(dialog);
       dialog.addEventListener('close', () => {
-        const target = focusTarget?.isConnected ? focusTarget : returnFocus;
-        if (target?.isConnected) target.focus();
+        let target = focusTarget?.isConnected ? focusTarget : returnFocus;
+        if (!target?.isConnected && returnFocus?.dataset.upcoming) {
+          target = Array.from(document.querySelectorAll('#upcomingList [data-upcoming]')).find(b=>b.dataset.upcoming===returnFocus.dataset.upcoming) || document.getElementById('dashboardAddShift');
+        }
+        if (target?.isConnected) target.focus({preventScroll:true});
         else root?.querySelector('[data-cal="add"]')?.focus({preventScroll:true});
         focusTarget = null;
       });
@@ -293,17 +367,46 @@ const MitoCalendar = (() => {
       });
   }
 
+  function addShift(date = todayISO()) {
+    selectedDate = dateOK(date) ? date : todayISO();
+    month = selectedDate.slice(0,7);
+    view = 'day';
+    render();
+    shiftForm();
+  }
+
+  function recentPatterns(shifts, workplaces, day) {
+    const jobs = new Map(workplaces.map(job => [job.id,job]));
+    const eligible = sorted(shifts.filter(s => s.status !== 'cancelled' && jobs.has(s.workplaceId)));
+    const earlier = eligible.filter(s => s.date <= day).reverse();
+    const later = eligible.filter(s => s.date > day);
+    const seen = new Set(), patterns = [];
+    for (const shift of earlier.concat(later)) {
+      const key = JSON.stringify([shift.workplaceId,shift.start,shift.end,shift.breakMinutes]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      patterns.push({workplaceId:shift.workplaceId, place:jobs.get(shift.workplaceId).name,
+        start:shift.start, end:shift.end, breakMinutes:shift.breakMinutes});
+      if (patterns.length === 3) break;
+    }
+    return patterns;
+  }
+
   function shiftForm(shift, suggestedJob) {
     const snapshot = JSON.stringify(shift);
-    const base = shift || {date:selectedDate, start:'', end:'', place:suggestedJob?.name || '',
+    if (!shift && !suggestedJob && state.workplaces.length === 1) suggestedJob = state.workplaces[0];
+    const base = shift || {date:view === 'day' || view === 'month' ? selectedDate : todayISO(), start:'', end:'', place:suggestedJob?.name || '',
       rate:suggestedJob?.rate || 0, taxPercent:suggestedJob?.taxPercent || 0, breakMinutes:0};
+    const patterns = shift ? [] : recentPatterns(state.shifts,state.workplaces,base.date);
     showDialog(shift ? 'Edit shift' : 'Add shift', `<form class="cal-form">
+      ${patterns.length ? `<fieldset class="cal-repeat"><legend>Reuse a shift</legend><div class="cal-repeat-list">${patterns.map((s,i) =>
+        `<button type="button" class="miniBtn" data-repeat="${i}"><strong>${esc(s.place)}</strong><span>${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.breakMinutes ? ' · '+s.breakMinutes+'m break' : ''}</span></button>`).join('')}</div></fieldset>` : ''}
       <label>Workplace<input class="input" name="job" required maxlength="100" list="cal-job-names" autocomplete="off" placeholder="Choose or type a workplace" value="${attr(base.place)}"></label>
       <datalist id="cal-job-names">${state.workplaces.map(j => `<option value="${attr(j.name)}"></option>`).join('')}</datalist>
       <label>Shift date<input class="input" type="date" name="date" required value="${base.date}"></label>
       <div class="cal-fields"><label>Start time<input class="input" type="time" name="start" required value="${base.start}"></label><label>Finish time<input class="input" type="time" name="end" required value="${base.end}"></label></div>
-      <label>Unpaid break (minutes)<input class="input" type="number" min="0" max="1439" step="1" name="unpaid" required value="${base.breakMinutes}"></label>
-      <details class="cal-options"><summary>Pay rate, tax and paid time (optional)</summary>
+      <details class="cal-options"><summary>Break and pay options</summary>
+        <label>Unpaid break (minutes)<input class="input" type="number" min="0" max="1439" step="1" name="unpaid" value="${base.breakMinutes}"></label>
         <div class="cal-fields"><label>Hourly rate ($)<input class="input" type="number" min="0" max="1000000" step="0.01" name="rate" value="${base.rate || ''}"></label>
         <label>Estimated tax (%)<input class="input" type="number" min="0" max="100" step="0.01" name="tax" value="${base.taxPercent || ''}"></label></div>
         <label>Override paid minutes (optional)<input class="input" type="number" min="1" max="1500" step="1" name="override" value="${base.paidMinutesOverride ?? ''}"></label>
@@ -331,12 +434,12 @@ const MitoCalendar = (() => {
           rate:f.rate.value || 0, taxPercent:f.tax.value || 0, status:shift?.status || 'scheduled', payment:shift?.payment || null});
       }
       function updateSchedule() {
-        const rows = sorted(state.shifts.filter(s => s.date === f.date.value && s.id !== shift?.id));
+        const rows = dateOK(f.date.value) ? shiftsOnDay(groupByStartDate(state.shifts),f.date.value).filter(s => s.id !== shift?.id) : [];
         const section = form.querySelector('.cal-day-schedule');
         section.hidden = !rows.length;
         if (!rows.length) return;
         section.querySelector('h3').textContent = 'Already on this date';
-        section.querySelector('ul').innerHTML = rows.map(s => `<li>${esc(s.place)} · ${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.status === 'cancelled' ? ' · Cancelled' : ''}</li>`).join('');
+        section.querySelector('ul').innerHTML = rows.map(s => `<li>${esc(s.place)} · ${s.date === f.date.value ? '' : esc(dayName(s.date))+' · '}${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.status === 'cancelled' ? ' · Cancelled' : ''}</li>`).join('');
       }
       const preview = form.querySelector('.cal-preview');
       const pay = form.querySelector('.cal-estimate');
@@ -350,10 +453,26 @@ const MitoCalendar = (() => {
           preview.textContent = workplaceName() ? 'Check the times, break and optional pay settings.' : 'Enter a workplace to save this shift.';
           return;
         }
-        preview.textContent = (s.end < s.start ? 'Finishes the next day. ' : '') + duration(paidMinutes(s)) + ' paid';
+        preview.textContent = (s.end < s.start ? 'Finishes the next day. ' : '') + duration(paidMinutes(s)) + ' paid' +
+          (s.breakMinutes ? ' · ' + s.breakMinutes + 'm unpaid break' : '');
         if (s.rate) pay.textContent = money(estimate(s).gross / 100) + ' pre-tax · ' + money(estimate(s).net / 100) + ' estimated after tax';
       }
       let previousJob = chosenJob()?.id;
+      for (const button of form.querySelectorAll('[data-repeat]')) button.onclick = () => {
+        const pattern = patterns[Number(button.dataset.repeat)];
+        const job = findJob(pattern.workplaceId);
+        if (!job) return error('This workplace changed. Reopen the form to use the latest shifts.');
+        f.job.value = job.name;
+        previousJob = job.id;
+        f.start.value = pattern.start;
+        f.end.value = pattern.end;
+        f.unpaid.value = pattern.breakMinutes;
+        f.rate.value = job.rate || '';
+        f.tax.value = job.taxPercent || '';
+        f.override.value = '';
+        error('');
+        updatePreview();
+      };
       form.oninput = event => {
         if (event.target === f.job) {
           const job = chosenJob();
@@ -384,9 +503,11 @@ const MitoCalendar = (() => {
         }
         if (shift) state.shifts = state.shifts.map(s => s.id === record.id ? record : s);
         else state.shifts.push({...record, id:uid()});
-        selectedDate = record.date;
-        month = record.date.slice(0,7);
-        view = 'day';
+        if (!shift || view === 'day' || view === 'month') {
+          selectedDate = record.date;
+          month = record.date.slice(0,7);
+          if (!shift) view = 'day';
+        }
         commit();
         if (shift) return openShift(shift.id);
         focusTarget = root.querySelector('#cal-agenda-heading');
@@ -396,14 +517,17 @@ const MitoCalendar = (() => {
     });
   }
 
-  function openShift(id) {
+  function openShift(id, revealDay = false) {
     const shift = findShift(id);
     if (!shift) return;
-    selectedDate = shift.date;
-    month = shift.date.slice(0,7);
-    view = 'day';
-    render();
-    focusTarget = [...root.querySelectorAll('[data-cal="shift"]')].find(b => b.dataset.key === id);
+    mount();
+    if (revealDay) {
+      selectedDate = shift.date;
+      month = shift.date.slice(0,7);
+      view = 'day';
+      render();
+    }
+    focusTarget = !root.classList.contains('hidden') ? [...root.querySelectorAll('[data-cal="shift"]')].find(b => b.dataset.key === id) || root.querySelector('#cal-agenda-heading') : null;
     const snapshot = JSON.stringify(shift);
     const expected = estimate(shift);
     const buttons = [actionButton('edit','Edit shift')];
@@ -487,7 +611,7 @@ const MitoCalendar = (() => {
     });
   }
 
-  return {render, openShift, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit};
+  return {render, addShift, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = MitoCalendar;

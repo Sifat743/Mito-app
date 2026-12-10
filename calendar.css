@@ -15,6 +15,10 @@
 .cal-day[aria-pressed="true"] .cal-count { background:var(--accentText); color:var(--accent); }
 .cal-meta { display: block; color: var(--muted); margin: .25rem 0 0; font-size: .84rem; line-height: 1.45; }
 .cal-list { display: grid; gap: .45rem; }
+.cal-timeline { max-height:68vh; max-height:68dvh; overflow-y:auto; overscroll-behavior-y:contain; scrollbar-gutter:stable; padding:.2rem .3rem .6rem; }
+.cal-timeline-day + .cal-timeline-day { margin-top:1.25rem; }
+.cal-timeline-day h4 { position:sticky; top:-.2rem; z-index:1; margin:0 0 .4rem; padding:.4rem .2rem; font-size:.92rem; color:var(--muted); background:var(--bg); border-bottom:1px solid var(--border); }
+.cal-timeline .cal-shift { scroll-margin-block:2.6rem .5rem; }
 .cal-agenda-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; }
 .cal-shift { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: .65rem; text-align: left; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 1rem; padding: .8rem .9rem; overflow-wrap: anywhere; }
 .cal-shift strong { font-size: .98rem; }
@@ -35,6 +39,12 @@
 .cal-dialog .cal-actions { margin-top: .75rem; }
 .cal-form { display:grid; gap:.8rem; }
 .cal-form > p { margin:0; }
+.cal-calendar-tools { display:flex; justify-content:flex-start; }
+.cal-repeat { min-width:0; margin:0; padding:0; border:0; }
+.cal-repeat legend { font-weight:650; font-size:.88rem; padding:0 0 .35rem; }
+.cal-repeat-list { display:flex; gap:.4rem; overflow-x:auto; padding:.15rem .18rem .35rem; }
+.cal-repeat-list button { flex:0 0 auto; max-width:85%; display:grid; gap:.12rem; text-align:start; overflow-wrap:anywhere; }
+.cal-repeat-list button span { color:var(--muted); font-size:.78rem; font-weight:500; }
 .cal-form label { display: grid; align-content: start; gap: .35rem; color: var(--text); font-size: .86rem; font-weight: 650; min-width: 0; }
 .cal-form .input { min-width: 0; width: 100%; font-size: 1rem; }
 .cal-fields { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:.7rem; }

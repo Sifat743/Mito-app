@@ -72,16 +72,19 @@ const MitoQuickEntry = (() => {
     ...['h','work','worked','hours','shift'].map(word => [word,'work'])
   ]);
 
-  function parse(raw, history = [], categories = []) {
+  function parse(raw, history = [], categories = [], defaultType = 'expense') {
     const text = String(raw || '').trim();
     if (!text) return null;
     const tokens = text.split(/\s+/);
     const last = tokens.at(-1).toLowerCase();
-    const suffix = (last === 'i' || last === 'h') && tokens.length > 1;
-    const type = suffix ? commands.get(last) : commands.get(tokens[0].toLowerCase()) || 'expense';
+    const prefixType = commands.get(tokens[0].toLowerCase());
+    // A full word at the end of an existing prefix entry can be part of its label.
+    const wordSuffix = (last === 'income' || last === 'work') && (!prefixType || Number.isFinite(numberToken(tokens.at(-2))));
+    const suffix = tokens.length > 1 && (last === 'i' || last === 'h' || wordSuffix);
+    const type = suffix ? commands.get(last) : prefixType || defaultType;
     if (type !== 'expense') {
-      const rest = suffix ? tokens.slice(0,-1) : tokens.slice(1);
-      const index = suffix ? rest.length - 1 : rest.findIndex(token => Number.isFinite(numberToken(token)));
+      const rest = suffix ? tokens.slice(0,-1) : prefixType ? tokens.slice(1) : tokens;
+      const index = prefixType && !suffix ? rest.findIndex(token => Number.isFinite(numberToken(token))) : rest.length-1;
       const value = numberToken(rest[index]);
       if (!Number.isFinite(value) || (type === 'work' && value <= 0)) {
         return {type,error:type === 'work' ? 'Enter positive hours, e.g. Print 7.5 H.' : 'Enter an amount, e.g. Print 20 I.'};

@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="calendar.css">
 </head>
-<body class="dark">
+<body class="dark" data-view="home">
   <a class="skip" href="#mainContent">Skip to content</a>
   <main class="app" id="mainContent">
     <header class="topbar">
@@ -35,24 +35,61 @@
           <button class="miniBtn" id="searchCloseBtn" type="button" aria-label="Close search">✕</button>
         </div>
 
+    <section class="panel" id="homePanel" aria-labelledby="dashTitle">
+      <div class="dashHeading">
+        <div><h2 id="dashTitle">Dashboard</h2><p class="small" id="dashDates"></p></div>
+        <select id="dashboardRange" class="input" aria-label="Dashboard period">
+          <option value="month">This month</option>
+          <option value="last">Last month</option>
+          <option value="all">All time</option>
+        </select>
+      </div>
+      <div class="dashMetrics">
+        <div class="card netHero">
+          <h3 class="statLabel">Net left</h3><div class="statValue" id="netCard">$0.00</div>
+          <p class="small">Income minus expenses</p>
+        </div>
+        <button class="card dashMetric" type="button" data-metric="expenses" aria-controls="dashboardDetail" aria-expanded="false">
+          <span class="statLabel">Expenses</span><strong id="dashExpense">$0.00</strong>
+        </button>
+        <button class="card dashMetric" type="button" data-metric="income" aria-controls="dashboardDetail" aria-expanded="false">
+          <span class="statLabel">Income</span><strong id="dashIncome">$0.00</strong>
+        </button>
+        <button class="card dashMetric" type="button" data-metric="work" aria-controls="dashboardDetail" aria-expanded="false">
+          <span class="statLabel">Hours worked</span><strong id="dashHours">0 h</strong>
+        </button>
+      </div>
+      <section id="dashboardDetail" class="dashDetail" hidden>
+        <div class="dashSectionHeading"><h3 id="dashboardDetailTitle">Entries</h3><button type="button" class="miniBtn" id="dashboardAddEntry">Add entry</button></div>
+        <div id="dashboardEntries" class="list dashScroll" tabindex="0" role="region" aria-labelledby="dashboardDetailTitle"></div>
+      </section>
+      <div id="homeQuickSlot"></div>
+      <section class="dashUpcoming" aria-labelledby="upcomingHeading">
+        <div class="dashSectionHeading"><h3 id="upcomingHeading">Upcoming shifts</h3><button class="sheetBtn" type="button" id="dashboardAddShift">Add shift</button></div>
+        <div id="upcomingList" class="list dashScroll" role="region" aria-labelledby="upcomingHeading" tabindex="0"></div>
+        <button id="dashboardReviewShifts" type="button" class="miniBtn" hidden>Confirm hours for past shifts</button>
+      </section>
+    </section>
+    <div id="ledgerQuickSlot">
     <section class="card quickCard" aria-labelledby="quickHeading">
-      <h2 id="quickHeading"><label for="quickEntry">Quick entry</label></h2>
+      <div class="quickEntryHead">
+        <h2 id="quickHeading"><label for="quickEntry">Quick entry</label></h2>
+        <select id="quickType" class="miniBtn" aria-label="Default quick entry type">
+          <option value="expense">Expense</option><option value="income">Income</option><option value="work">Hours</option>
+        </select>
+      </div>
       <div class="quickWrap">
         <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp" enterkeyhint="done" autocomplete="off">
         <button class="enterBtn" id="addSmartBtn" type="button">Save</button>
       </div>
-      <p class="quickSub" id="quickHelp">Enter an item and amount. Add <b>I</b> for income or <b>H</b> for hours.</p>
+      <p class="quickSub" id="quickHelp">Choose a type, or end your entry with <b>income / I</b> or <b>work / H</b>.</p>
       <label class="field quickCategory" id="quickCategoryField" hidden>Category for this item
         <select class="input" id="quickCategory"></select>
       </label>
       <div class="hint" id="smartHint" aria-live="polite"></div>
     </section>
 
-    <section class="card netHero" aria-labelledby="netHeading">
-      <h2 class="statLabel" id="netHeading">Net left</h2>
-      <div class="statValue" id="netCard">$0.00</div>
-      <p class="small" id="netAsOf"></p>
-    </section>
+    </div>
 
     <section id="financeOverview" aria-label="Monthly finances">
     <div class="panelHeader ledgerHeading">
@@ -70,7 +107,7 @@
     </div>
     </section>
 
-    <div class="panel" id="expensePanel">
+    <div class="panel hidden" id="expensePanel">
 
       <div class="fortRow">
         <div class="panelTitle">Category summary</div>
@@ -120,7 +157,8 @@
 
   <nav class="nav" aria-label="Main navigation">
     <div class="navGrid">
-      <button class="tab active" data-tab="expense">Expenses</button>
+      <button class="tab active" data-tab="home">Home</button>
+      <button class="tab" data-tab="expense">Expenses</button>
       <button class="tab" data-tab="income">Income</button>
       <button class="tab" data-tab="work">Hours</button>
       <button class="tab" data-tab="calendar">Calendar</button>
@@ -229,6 +267,7 @@
 
   <script src="ledger.js"></script>
   <script src="quick-entry.js"></script>
+  <script src="dashboard.js"></script>
   <script src="calendar.js"></script>
   <script src="sync.js"></script>
   <script src="ui.js"></script>

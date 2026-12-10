@@ -7,6 +7,17 @@ const shift = {id:'s1', workplaceId:job.id, place:job.name, date:'2026-01-31', s
   end:'05:30', breakMinutes:30, rate:job.rate, taxPercent:job.taxPercent,
   paidMinutesOverride:null, status:'scheduled', payment:null};
 
+test('hours confirmation starts at the exact shift finish, including overnight and midnight', () => {
+  const daytime = {...shift,start:'08:00',end:'15:00'};
+  const midnight = {...shift,end:'00:00'};
+  for (const [record,finish] of [[daytime,'2026-01-31T15:00'],[shift,'2026-02-01T05:30'],[midnight,'2026-02-01T00:00']]) {
+    const exact = new Date(finish);
+    assert.equal(calendar.ended(record,new Date(exact.getTime()-1)),false);
+    assert.equal(calendar.ended(record,exact),true);
+    assert.equal(calendar.ended(record,new Date(exact.getTime()+60000)),true);
+  }
+});
+
 test('an overnight shift uses its saved rate, break and tax percentage', () => {
   const record = calendar.normalizeShift(shift);
   assert.equal(calendar.paidMinutes(record),420);
@@ -58,6 +69,24 @@ test('invalid imports cannot generate work or income', () => {
      {status:'finished',payment:{date:shift.date,amount:100}}]) {
     assert.equal(calendar.normalizeShift({...shift,...bad}),null);
   }
+});
+
+test('reusable shifts copy distinct times and breaks, leaving past pay and hours untouched', () => {
+  const first = {...shift,id:'old',start:'07:00',end:'14:30',breakMinutes:30,status:'finished',
+    place:'Old name',rate:50,paidMinutesOverride:390,payment:{date:'2026-02-07',amount:300}};
+  const second = {...first,id:'night',date:'2026-02-02',start:'22:00',end:'05:00',payment:null};
+  const later = {...second,id:'future',date:'2026-03-02',breakMinutes:15};
+  const rows = [later, first, {...first,id:'same'}, second,
+    {...first,id:'cancelled',start:'06:30',status:'cancelled'}, {...first,id:'missing-job',workplaceId:'missing'}];
+  const jobs = [{...job,name:'New name',rate:35}];
+  const snapshot = JSON.stringify({rows,jobs});
+  const result = calendar.recentPatterns(rows,jobs,'2026-02-05');
+  assert.deepEqual(result,[
+    {workplaceId:job.id, place:'New name', start:'22:00', end:'05:00', breakMinutes:30},
+    {workplaceId:job.id, place:'New name', start:'07:00', end:'14:30', breakMinutes:30},
+    {workplaceId:job.id, place:'New name', start:'22:00', end:'05:00', breakMinutes:15}
+  ]);
+  assert.equal(JSON.stringify({rows,jobs}),snapshot);
 });
 
 test('finishing, editing and paying two shifts on one date keeps their ledgers independent', () => {

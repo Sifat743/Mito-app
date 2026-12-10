@@ -3,13 +3,13 @@ const paletteKey = KEY + '.palette';
 const paletteNames = ['forest','ocean','plum'];
 const currencyFormat = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD',currencyDisplay:'narrowSymbol'});
 const state=loadState();
-let activeTab='expense';
+let activeTab='home';
 let fortnightOffset=0;
 let ledgerMonth=null;
 let searchQuery='';
 
 const el={
-  spentCard:gid('spentCard'), incomeCard:gid('incomeCard'), netCard:gid('netCard'),
+  spentCard:gid('spentCard'), incomeCard:gid('incomeCard'),
   quickEntry:gid('quickEntry'), smartHint:gid('smartHint'), expenseList:gid('expenseList'), incomeList:gid('incomeList'), workList:gid('workList'),
   settingsBg:gid('settingsBg'), fortnightStart:gid('fortnightStart'), hourLimit:gid('hourLimit'), importFileName:gid('importFileName'),
   fortnightLabel:gid('fortnightLabel'), hoursTotalLabel:gid('hoursTotalLabel'), workAlert:gid('workAlert'),
@@ -25,7 +25,8 @@ function init(){
   if(el.reportMonth) el.reportMonth.value=todayISO().slice(0,7);
   wire();
   setupInterface();
-  setTab('expense');
+  MitoDashboard.init();
+  setTab('home');
   MitoSync.init({state, key: KEY, defaults: defaultState(), onRemote(){
     MitoCalendar.reconcile(state);
     refreshSettings();
@@ -39,6 +40,7 @@ function wire(){
   gid('addSmartBtn').addEventListener('click', addSmart);
   el.quickEntry.addEventListener('input', ()=>renderSmartHint());
   gid('quickCategory').addEventListener('change', ()=>renderSmartHint());
+  gid('quickType').addEventListener('change',()=>{ renderSmartHint(); el.quickEntry.focus(); });
   el.quickEntry.addEventListener('keydown', e=>{if(e.key==='Enter') addSmart();});
   document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>setTab(btn.dataset.tab)));
   (gid('settingsBtn')||gid('openSettings'))?.addEventListener('click',()=>el.settingsBg.classList.add('show'));
@@ -218,19 +220,22 @@ function applyTheme(){
 function setTab(tab){
   activeTab=tab;
   document.body.dataset.view=tab;
+  const quickSlot=gid(tab==='home'?'homeQuickSlot':'ledgerQuickSlot');
+  const quickCard=document.querySelector('.quickCard');
+  if(quickCard.parentElement!==quickSlot) quickSlot.append(quickCard);
   for(const button of document.querySelectorAll('.tab')){
     const active=button.dataset.tab===tab;
     button.classList.toggle('active',active);
     if(active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
     gid(button.dataset.tab+'Panel').classList.toggle('hidden',!active);
   }
-  if(tab==='calendar' && !gid('searchInline').hidden) closeInlineSearch();
+  if((tab==='calendar' || tab==='home') && !gid('searchInline').hidden) closeInlineSearch();
   updateEntryHeading();
   render();
 }
 
 function parseSmartInput(raw){
-  return MitoQuickEntry.parse(raw,state.expenses,state.customCategories);
+  return MitoQuickEntry.parse(raw,state.expenses,state.customCategories,gid('quickType').value);
 }
 
 function categoryFor(item){
@@ -311,8 +316,6 @@ function render(){
   const ym=shownMonth();
   const monthName=monthLabel(ym);
   const {spent,received}=MitoLedger.balances(state.expenses,state.income,ym);
-  const today=todayISO();
-  const net=MitoLedger.balances(state.expenses,state.income,today).closing;
   const currentRange=fortnightRangeFor(shiftDate(todayISO(), fortnightOffset*14),state.fortnightStart);
   const hours=MitoLedger.workSummary(state.work,currentRange);
   const expenseRows=filteredRowsForSearch('expenses',state.expenses.filter(x=>x.date.startsWith(ym)),ym);
@@ -322,15 +325,11 @@ function render(){
   gid('overviewTitle').textContent=monthName;
   el.spentCard.textContent=money(spent);
   el.incomeCard.textContent=money(received);
-  el.netCard.textContent=money(net);
-  gid('netAsOf').textContent='Through '+new Date(today+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
   const expenseLimit=Number(state.expenseThreshold ?? 1000);
   el.spentCard.classList.toggle('spentOver',spent>expenseLimit);
   el.spentCard.classList.toggle('spentSafe',spent<=expenseLimit);
   el.incomeCard.classList.toggle('incomeGood',received>=state.incomeThreshold);
   el.incomeCard.classList.toggle('incomeLow',received<state.incomeThreshold);
-  el.netCard.classList.toggle('netPositive',net>=0);
-  el.netCard.classList.toggle('netNegative',net<0);
   gid('expensePeriodLabel').textContent=listPeriodLabel('Entries',monthName,ym);
   gid('incomePeriodLabel').textContent=listPeriodLabel('Receipts',monthName,ym);
 
@@ -354,6 +353,7 @@ function render(){
   renderList(el.incomeList, incomeRows, 'income');
   renderList(el.workList, workRows, 'work');
   if(activeTab==='calendar') MitoCalendar.render();
+  if(activeTab==='home') MitoDashboard.render();
   renderSmartHint();
 }
 
