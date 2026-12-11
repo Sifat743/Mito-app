@@ -35,6 +35,8 @@
 .cal-dialog { width: min(30rem, calc(100% - 1.5rem)); max-height: 88vh; max-height: 88dvh; overflow-y: auto; padding: 1.15rem; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 1.2rem; box-shadow: var(--shadow); }
 .cal-dialog::backdrop { background: rgb(0 0 0 / .6); }
 .cal-dialog-head { margin-bottom: .9rem; }
+.cal-change { display:flex; justify-content:space-between; align-items:center; gap:.65rem; padding:.45rem .6rem; margin-bottom:.7rem; border-radius:.7rem; background:var(--card2); }
+.cal-change button { flex:none; }
 .cal-dialog-head h2 { overflow-wrap: anywhere; min-width: 0; }
 .cal-dialog .cal-actions { margin-top: .75rem; }
 .cal-form { display:grid; gap:.8rem; }
@@ -45,6 +47,18 @@
 .cal-repeat-list { display:flex; gap:.4rem; overflow-x:auto; padding:.15rem .18rem .35rem; }
 .cal-repeat-list button { flex:0 0 auto; max-width:85%; display:grid; gap:.12rem; text-align:start; overflow-wrap:anywhere; }
 .cal-repeat-list button span { color:var(--muted); font-size:.78rem; font-weight:500; }
+.cal-history { margin-top:.6rem; }
+.cal-date-fields { display:grid; gap:.45rem; min-width:0; }
+.cal-date-fields > button { justify-self:start; }
+#cal-selected-dates { padding:.65rem; border:1px solid var(--border); border-radius:.8rem; }
+.cal-pick-header { display:flex; align-items:center; justify-content:space-between; gap:.35rem; margin-bottom:.45rem; }
+.cal-date-grid { margin:.45rem 0; }
+.cal-date-grid .cal-day { grid-template-rows:auto; min-height:42px; }
+[data-date-range][aria-pressed=true] { background:var(--accent); color:var(--accentText); }
+.cal-holidays { min-width:0; border:1px solid var(--border); border-radius:.6rem; padding:.4rem .6rem; }
+.cal-holidays legend { font-size:.86rem; font-weight:600; }
+.cal-holidays > div { max-height:13rem; overflow-y:auto; }
+.cal-save button:disabled { opacity:.6; }
 .cal-form label { display: grid; align-content: start; gap: .35rem; color: var(--text); font-size: .86rem; font-weight: 650; min-width: 0; }
 .cal-form .input { min-width: 0; width: 100%; font-size: 1rem; }
 .cal-fields { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:.7rem; }
@@ -55,7 +69,7 @@
 .cal-check input { width:1.15rem; height:1.15rem; flex-shrink:0; }
 .cal-preview { display:block; padding:.7rem; border-radius:.7rem; background:var(--card2); color:var(--text); font-size:.87rem; line-height:1.5; }
 .cal-preview[hidden], .cal-estimate:empty { display:none; }
-.cal-estimate { display:block; font-size:.87rem; color:var(--text); }
+.cal-estimate { display:block; white-space:pre-line; font-size:.87rem; color:var(--text); }
 .cal-save { display:flex; flex-wrap:wrap; gap:.5rem; }
 .cal-day-schedule h3 { font-size:.9rem; margin:.3rem 0; }
 .cal-day-schedule ul { padding-inline-start:1.2rem; margin:.3rem 0; color:var(--muted); font-size:.86rem; overflow-wrap:anywhere; }

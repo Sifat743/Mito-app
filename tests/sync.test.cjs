@@ -131,6 +131,31 @@ test('replays offline edits after restart, retains tombstones and retries a conf
   assert.equal(old.state.expenses.some(x => x.id === 'remove'), false);
 });
 
+test('separate shift dates and a saved casual holiday rate survive a round trip between devices', async () => {
+  const store = github();
+  const workplace = {id:'site',name:'Site',rate:33,taxPercent:10};
+  const shift = {workplaceId:'site',place:'Site',start:'22:00',end:'06:00',breakMinutes:0,
+    rate:52,rateContext:'casual',publicHoliday:true,rateSource:'manual',rateSetAt:42,
+    taxPercent:10,status:'scheduled',payment:null};
+  const phone = device(store,{...structuredClone(defaults), workplaces:[workplace], shifts:[
+    {...shift,id:'a',date:'2026-12-25'}, {...shift,id:'b',date:'2026-12-28'}
+  ]});
+  const tablet = device(store,structuredClone(defaults));
+  await phone.pair();
+  await tablet.pair();
+  const received = tablet.state.shifts.find(row=>row.id==='a');
+  assert.deepEqual([received.rate,received.rateContext,received.publicHoliday,received.rateSource,received.rateSetAt],
+    [52,'casual',true,'manual',42]);
+  assert.equal(require('../shift-rates').suggest(workplace,tablet.state.shifts,
+    {...shift,date:'2027-01-01'}).rate,52);
+  received.status='cancelled';
+  tablet.save(); await tablet.flush(); await phone.poll();
+  assert.equal(phone.state.shifts.find(row=>row.id==='a').status,'cancelled');
+  assert.equal(phone.state.shifts.find(row=>row.id==='b').status,'scheduled');
+  assert.equal(phone.state.work.length,0);
+  assert.equal(phone.state.income.length,0);
+});
+
 test('blocks a public repository and preserves the ledger if the remote file is lost', async () => {
   const store = github();
   const a = device(store, {...structuredClone(defaults), expenses:[entry('private')]});

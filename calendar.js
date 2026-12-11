@@ -3,6 +3,7 @@ const MitoCalendar = (() => {
   'use strict';
 
   const ledger = typeof module !== 'undefined' && module.exports ? require('./ledger') : MitoLedger;
+  const shiftRates = typeof module !== 'undefined' && module.exports ? require('./shift-rates') : MitoShiftRates;
   const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
   const states = ['scheduled', 'finished', 'cancelled'];
   const statusNames = {scheduled: 'Scheduled', finished: 'Awaiting pay', cancelled: 'Cancelled'};
@@ -52,7 +53,8 @@ const MitoCalendar = (() => {
     return {
       id: String(row.id), workplaceId: String(row.workplaceId), place: String(row.place).trim(),
       date: row.date, start: row.start, end: row.end, breakMinutes: unpaid,
-      paidMinutesOverride: override, rate: Number(row.rate), taxPercent: Number(row.taxPercent), status: row.status, payment
+      paidMinutesOverride: override, rate: Number(row.rate), taxPercent: Number(row.taxPercent), status: row.status, payment,
+      ...shiftRates.metadata(row)
     };
   }
 
@@ -308,7 +310,25 @@ const MitoCalendar = (() => {
       dialog.className = 'cal-dialog';
       dialog.setAttribute('aria-labelledby','cal-title');
       document.body.append(dialog);
+      let backdropStart;
+      function onBackdrop(event) {
+        if (event.target !== dialog) return false;
+        const bounds = dialog.getBoundingClientRect();
+        return event.clientX < bounds.left || event.clientX >= bounds.right ||
+          event.clientY < bounds.top || event.clientY >= bounds.bottom;
+      }
+      dialog.addEventListener('pointerdown', event => {
+        backdropStart = event.button === 0 && event.isPrimary && onBackdrop(event)
+          ? {x:event.clientX, y:event.clientY} : null;
+      });
+      dialog.addEventListener('pointercancel', () => { backdropStart = null; });
+      dialog.addEventListener('click', event => {
+        const start = backdropStart;
+        backdropStart = null;
+        if (start && onBackdrop(event) && Math.hypot(event.clientX-start.x,event.clientY-start.y) <= 10) dialog.close();
+      });
       dialog.addEventListener('close', () => {
+        backdropStart = null;
         let target = focusTarget?.isConnected ? focusTarget : returnFocus;
         if (!target?.isConnected && returnFocus?.dataset.upcoming) {
           target = Array.from(document.querySelectorAll('#upcomingList [data-upcoming]')).find(b=>b.dataset.upcoming===returnFocus.dataset.upcoming) || document.getElementById('dashboardAddShift');
@@ -382,38 +402,51 @@ const MitoCalendar = (() => {
     const later = eligible.filter(s => s.date > day);
     const seen = new Set(), patterns = [];
     for (const shift of earlier.concat(later)) {
-      const key = JSON.stringify([shift.workplaceId,shift.start,shift.end,shift.breakMinutes]);
+      const casual = shift.rateContext === 'casual';
+      const key = JSON.stringify([shift.workplaceId,shift.start,shift.end,shift.breakMinutes,casual]);
       if (seen.has(key)) continue;
       seen.add(key);
       patterns.push({workplaceId:shift.workplaceId, place:jobs.get(shift.workplaceId).name,
-        start:shift.start, end:shift.end, breakMinutes:shift.breakMinutes});
+        start:shift.start, end:shift.end, breakMinutes:shift.breakMinutes,...(casual ? {rateContext:'casual'} : {})});
       if (patterns.length === 3) break;
     }
     return patterns;
   }
 
-  function shiftForm(shift, suggestedJob) {
+  function shiftForm(shift, suggestedJob, sourceShift) {
     const snapshot = JSON.stringify(shift);
+    if (sourceShift) suggestedJob = findJob(sourceShift.workplaceId);
     if (!shift && !suggestedJob && state.workplaces.length === 1) suggestedJob = state.workplaces[0];
-    const base = shift || {date:view === 'day' || view === 'month' ? selectedDate : todayISO(), start:'', end:'', place:suggestedJob?.name || '',
-      rate:suggestedJob?.rate || 0, taxPercent:suggestedJob?.taxPercent || 0, breakMinutes:0};
-    const patterns = shift ? [] : recentPatterns(state.shifts,state.workplaces,base.date);
-    showDialog(shift ? 'Edit shift' : 'Add shift', `<form class="cal-form">
-      ${patterns.length ? `<fieldset class="cal-repeat"><legend>Reuse a shift</legend><div class="cal-repeat-list">${patterns.map((s,i) =>
-        `<button type="button" class="miniBtn" data-repeat="${i}"><strong>${esc(s.place)}</strong><span>${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.breakMinutes ? ' · '+s.breakMinutes+'m break' : ''}</span></button>`).join('')}</div></fieldset>` : ''}
+    const day = view === 'day' || view === 'month' ? selectedDate || todayISO() : todayISO();
+    const base = shift || {date:sourceShift ? '' : day, start:sourceShift?.start || '', end:sourceShift?.end || '',
+      place:suggestedJob?.name || sourceShift?.place || '', rate:suggestedJob?.rate || 0,
+      taxPercent:suggestedJob?.taxPercent || 0, breakMinutes:sourceShift?.breakMinutes || 0};
+    const patterns = shift || sourceShift ? [] : recentPatterns(state.shifts,state.workplaces,day);
+    const completed = shift || sourceShift ? [] : sorted(state.shifts.filter(s => s.status === 'finished')).reverse();
+    showDialog(shift ? 'Edit shift' : sourceShift ? 'Copy shift to other dates' : 'Add shift', `<form class="cal-form">
+      ${patterns.length || completed.length ? `<fieldset class="cal-repeat"><legend>Reuse a shift</legend><div class="cal-repeat-list">${patterns.map((s,i) =>
+        `<button type="button" class="miniBtn" data-repeat="${i}"><strong>${esc(s.place)}</strong><span>${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.breakMinutes ? ' · '+s.breakMinutes+'m break' : ''}${s.rateContext==='casual' ? ' · Casual' : ''}</span></button>`).join('')}</div>
+        ${completed.length ? `<label class="cal-history">Completed shifts<select class="input" name="completedShift"><option value="">Choose a past shift…</option>${completed.map(s=>`<option value="${attr(s.id)}">${esc(s.place)} · ${esc(fullDate(s.date))} · ${s.start}–${s.end}</option>`).join('')}</select></label>` : ''}</fieldset>` : ''}
       <label>Workplace<input class="input" name="job" required maxlength="100" list="cal-job-names" autocomplete="off" placeholder="Choose or type a workplace" value="${attr(base.place)}"></label>
       <datalist id="cal-job-names">${state.workplaces.map(j => `<option value="${attr(j.name)}"></option>`).join('')}</datalist>
-      <label>Shift date<input class="input" type="date" name="date" required value="${base.date}"></label>
+      ${MitoShiftDates.fields(base.date,!shift)}
       <div class="cal-fields"><label>Start time<input class="input" type="time" name="start" required value="${base.start}"></label><label>Finish time<input class="input" type="time" name="end" required value="${base.end}"></label></div>
       <details class="cal-options"><summary>Break and pay options</summary>
         <label>Unpaid break (minutes)<input class="input" type="number" min="0" max="1439" step="1" name="unpaid" value="${base.breakMinutes}"></label>
-        <div class="cal-fields"><label>Hourly rate ($)<input class="input" type="number" min="0" max="1000000" step="0.01" name="rate" value="${base.rate || ''}"></label>
+        <label>Rate type<select name="rateContext" class="input"><option value="standard">Standard</option><option value="casual">Casual</option></select></label>
+        <label class="cal-check" data-single-holiday><input type="checkbox" name="publicHoliday">Public holiday</label>
+        <fieldset class="cal-holidays" hidden><legend>Public holidays</legend><div></div></fieldset>
+        <div class="cal-fields"><label><span data-rate-label>Hourly rate ($)</span><input class="input" type="number" min="0" max="1000000" step="0.01" name="rate" value="${base.rate || ''}"></label>
         <label>Estimated tax (%)<input class="input" type="number" min="0" max="100" step="0.01" name="tax" value="${base.taxPercent || ''}"></label></div>
+        <p class="cal-meta" data-rate-note></p>
+        <div data-manual-rate hidden><label class="cal-check"><input type="checkbox" name="rememberRate" checked>Remember this rate for matching shifts</label>
+        <button type="button" class="miniBtn" data-use-saved-rate>Use suggested rate</button></div>
         <label>Override paid minutes (optional)<input class="input" type="number" min="1" max="1500" step="1" name="override" value="${base.paidMinutesOverride ?? ''}"></label>
         <p class="cal-meta">Paid time uses local clock times, less breaks. Adjust for clock changes or payroll rounding here.</p>
         <output class="cal-estimate"></output>
       </details>
       <output class="cal-preview" aria-live="polite"></output>
+      <p class="cal-meta" data-existing-shifts role="status" hidden></p>
       <div class="cal-save"><button class="sheetBtn" type="submit">Save shift</button>
         ${shift ? '' : '<button class="miniBtn" type="submit" name="another">Save and add another</button>'}</div>
       <section class="cal-day-schedule" hidden><h3></h3><ul></ul></section>
@@ -426,98 +459,193 @@ const MitoCalendar = (() => {
         if (shift && name === shift.place.toLocaleLowerCase()) return findJob(shift.workplaceId) || {...shift, id:shift.workplaceId, name:shift.place};
         return state.workplaces.find(j => j.name.toLocaleLowerCase() === name);
       }
-      function draft() {
+      let manualRate = false, preferSuggestion = false;
+      let previousJob = chosenJob()?.id;
+      const holidayChoices = new Map();
+      const dates = MitoShiftDates.mount(form,todayISO(),datesChanged);
+      const holidays = form.querySelector('.cal-holidays');
+      const pay = form.querySelector('.cal-estimate');
+      const preview = form.querySelector('.cal-preview');
+      const primarySave = form.querySelector('.cal-save .sheetBtn');
+      const another = form.querySelector('[name=another]');
+      function usualContext(jobId) {
+        const history = state.shifts.filter(s=>s.workplaceId===jobId && (s.status!=='cancelled' || s.rateSource==='manual'));
+        return history.length && history.every(s=>s.rateContext==='casual') ? 'casual' : 'standard';
+      }
+      f.rateContext.value = (shift || sourceShift) ? (shift || sourceShift).rateContext || 'standard' : usualContext(previousJob);
+      function isHoliday(date) {
+        if (holidayChoices.has(date)) return holidayChoices.get(date);
+        if (shift && date === shift.date && chosenJob()?.id===shift.workplaceId) return !!shift.publicHoliday;
+        return !!date && state.shifts.some(s=>s.workplaceId===chosenJob()?.id && s.date===date && s.publicHoliday && s.status!=='cancelled');
+      }
+      function payFor(date) {
+        const job=chosenJob();
+        const rateContext=f.rateContext.value, publicHoliday=isHoliday(date);
+        if (manualRate) return {rate:Number(f.rate.value),rateSource:f.rememberRate.checked ? 'manual' : 'once',rateContext,publicHoliday};
+        if (!preferSuggestion && shift && date===shift.date && job?.id===shift.workplaceId && f.start.value===shift.start &&
+            f.end.value===shift.end && rateContext===(shift.rateContext || 'standard') && publicHoliday===!!shift.publicHoliday) {
+          return {rate:shift.rate,rateSource:shift.rateSource,rateSetAt:shift.rateSetAt,rateContext,publicHoliday};
+        }
+        const suggestion = job ? MitoShiftRates.suggest(job,state.shifts,{id:shift?.id,date,start:f.start.value,end:f.end.value,rateContext,publicHoliday}) : {rate:0,source:'workplace'};
+        return {rate:suggestion.rate,source:suggestion.source,rateSource:'automatic',rateContext,publicHoliday};
+      }
+      function draft(date, stamp) {
         const job = chosenJob();
         const place = shift && job?.id === shift.workplaceId ? shift.place : (job?.name || workplaceName());
+        const pay=payFor(date);
         return normalizeShift({id:shift?.id || 'draft', workplaceId:job?.id || 'new-workplace', place,
-          date:f.date.value, start:f.start.value, end:f.end.value, breakMinutes:f.unpaid.value, paidMinutesOverride:f.override.value || null,
-          rate:f.rate.value || 0, taxPercent:f.tax.value || 0, status:shift?.status || 'scheduled', payment:shift?.payment || null});
+          date, start:f.start.value, end:f.end.value, breakMinutes:f.unpaid.value, paidMinutesOverride:f.override.value || null,
+          ...pay, rateSetAt:manualRate && f.rememberRate.checked ? stamp : pay.rateSetAt,
+          taxPercent:f.tax.value || 0, status:shift?.status || 'scheduled', payment:shift?.payment || null});
       }
       function updateSchedule() {
-        const rows = dateOK(f.date.value) ? shiftsOnDay(groupByStartDate(state.shifts),f.date.value).filter(s => s.id !== shift?.id) : [];
+        const days=dates.chosen();
+        const groups=groupByStartDate(state.shifts);
+        const rows=days.flatMap(date=>shiftsOnDay(groups,date).filter(s=>s.id!==shift?.id).map(s=>({date,s})));
         const section = form.querySelector('.cal-day-schedule');
         section.hidden = !rows.length;
         if (!rows.length) return;
-        section.querySelector('h3').textContent = 'Already on this date';
-        section.querySelector('ul').innerHTML = rows.map(s => `<li>${esc(s.place)} · ${s.date === f.date.value ? '' : esc(dayName(s.date))+' · '}${s.start}–${s.end}${s.end < s.start ? ' (+1 day)' : ''}${s.status === 'cancelled' ? ' · Cancelled' : ''}</li>`).join('');
+        section.querySelector('h3').textContent=days.length===1 ? 'Already on this date' : 'Already on selected dates';
+        section.querySelector('ul').innerHTML=rows.map(({date,s})=>`<li>${days.length>1 ? esc(dayName(date))+' · ' : ''}${esc(s.place)} · ${s.date===date ? '' : esc(dayName(s.date))+' · '}${s.start}–${s.end}${s.end<s.start ? ' (+1 day)' : ''}${s.status==='cancelled' ? ' · Cancelled' : ''}</li>`).join('');
       }
-      const preview = form.querySelector('.cal-preview');
-      const pay = form.querySelector('.cal-estimate');
+      function paintHolidays() {
+        const days=dates.chosen(), multi=dates.isMultiple();
+        form.querySelector('[data-single-holiday]').hidden=multi;
+        holidays.hidden=!multi || !days.length;
+        if (multi) {
+          holidays.querySelector('div').innerHTML=days.map(day=>`<label class="cal-check"><input type="checkbox" data-holiday-date="${day}" ${isHoliday(day)?'checked':''}>${esc(fullDate(day))}</label>`).join('');
+        } else f.publicHoliday.checked=isHoliday(days[0]);
+      }
+      function destinationDates() {
+        const selected = dates.chosen();
+        if (!sourceShift && !dates.isMultiple()) return {days:selected, existing:[]};
+        const job = chosenJob();
+        if (!job) return {days:selected, existing:[]};
+        const booked = new Set(state.shifts.filter(s => s.workplaceId === job.id &&
+          s.status !== 'cancelled' && s.start === f.start.value && s.end === f.end.value).map(s => s.date));
+        return {days:selected.filter(day=>!booked.has(day)), existing:selected.filter(day=>booked.has(day))};
+      }
       function updatePreview() {
-        const s = draft();
-        const hasTimes = f.start.value && f.end.value;
-        preview.hidden = !hasTimes;
-        pay.textContent = '';
+        const {days,existing}=destinationDates(), first=days[0], multi=days.length>1;
+        const duplicates=form.querySelector('[data-existing-shifts]');
+        duplicates.hidden=!existing.length;
+        duplicates.textContent=existing.length ? 'Already scheduled on '+MitoShiftDates.describe(existing)+'. Only new dates will be saved.' : '';
+        const rate=payFor(first);
+        if (!manualRate) f.rate.value=rate.rate || '';
+        form.querySelector('[data-manual-rate]').hidden=!manualRate;
+        form.querySelector('[data-rate-label]').textContent=multi ? (manualRate ? 'Rate for all selected dates ($/h)' : 'First selected date ($/h)') : 'Hourly rate ($)';
+        let note = manualRate ? 'Entered rate' : rate.source==='remembered' ? 'Remembered rate' : rate.source==='workplace' ? 'Workplace default' : 'Saved shift rate';
+        if (!manualRate && rate.source==='workplace' && !rate.rate) note='No matching rate yet';
+        if (multi) note += manualRate ? ' · Applies to every selected date.' : ' · Each date uses its own suggested rate.';
+        form.querySelector('[data-rate-note]').textContent=note;
+        primarySave.textContent=multi ? 'Save '+days.length+' shifts' : 'Save shift';
+        primarySave.disabled=!days.length && existing.length>0;
+        if (another) another.hidden=dates.isMultiple() || primarySave.disabled;
+        const hasTimes=f.start.value && f.end.value;
+        preview.hidden=!hasTimes;
+        pay.textContent='';
         if (!hasTimes) return;
-        if (!s) {
-          preview.textContent = workplaceName() ? 'Check the times, break and optional pay settings.' : 'Enter a workplace to save this shift.';
+        if (!first) { preview.textContent=existing.length ? 'Choose another date to add this shift.' : 'Choose the dates for this shift.'; return; }
+        const records=days.map(date=>draft(date,Date.now()));
+        const s=records[0];
+        if (records.some(row=>!row)) {
+          preview.textContent=workplaceName() ? 'Check the times, break and optional pay settings.' : 'Enter a workplace to save this shift.';
           return;
         }
-        preview.textContent = (s.end < s.start ? 'Finishes the next day. ' : '') + duration(paidMinutes(s)) + ' paid' +
-          (s.breakMinutes ? ' · ' + s.breakMinutes + 'm unpaid break' : '');
-        if (s.rate) pay.textContent = money(estimate(s).gross / 100) + ' pre-tax · ' + money(estimate(s).net / 100) + ' estimated after tax';
+        preview.textContent=(s.end<s.start ? 'Finishes the next day. ' : '')+duration(paidMinutes(s))+(multi ? ' paid per shift' : ' paid')+
+          (s.breakMinutes ? ' · '+s.breakMinutes+'m unpaid break' : '');
+        if (multi && records.some(row=>row.rate!==s.rate)) preview.textContent+=' · Rates vary by date. See break and pay options.';
+        if (multi) pay.textContent=records.map(row=>dayName(row.date)+' · '+money(row.rate)+'/h · '+money(estimate(row).gross/100)+' pre-tax').join('\n');
+        else if (s.rate) pay.textContent=money(estimate(s).gross/100)+' pre-tax · '+money(estimate(s).net/100)+' estimated after tax';
       }
-      let previousJob = chosenJob()?.id;
-      for (const button of form.querySelectorAll('[data-repeat]')) button.onclick = () => {
-        const pattern = patterns[Number(button.dataset.repeat)];
-        const job = findJob(pattern.workplaceId);
-        if (!job) return error('This workplace changed. Reopen the form to use the latest shifts.');
-        f.job.value = job.name;
-        previousJob = job.id;
-        f.start.value = pattern.start;
-        f.end.value = pattern.end;
-        f.unpaid.value = pattern.breakMinutes;
-        f.rate.value = job.rate || '';
-        f.tax.value = job.taxPercent || '';
-        f.override.value = '';
-        error('');
+      function datesChanged() {
+        paintHolidays();
+        updateSchedule();
+        updatePreview();
+      }
+      function applyPattern(pattern) {
+        if (!pattern) return;
+        const job=findJob(pattern.workplaceId);
+        f.job.value=job?.name || pattern.place;
+        previousJob=job?.id;
+        f.start.value=pattern.start;
+        f.end.value=pattern.end;
+        f.unpaid.value=pattern.breakMinutes;
+        f.tax.value=job?.taxPercent || '';
+        f.override.value='';
+        f.rateContext.value=pattern.rateContext || 'standard';
+        manualRate=false; preferSuggestion=true; holidayChoices.clear();
+        error(''); datesChanged();
+      }
+      for (const button of form.querySelectorAll('[data-repeat]')) button.onclick=()=>{
+        if (f.completedShift) f.completedShift.value='';
+        applyPattern(patterns[Number(button.dataset.repeat)]);
+      };
+      if (f.completedShift) f.completedShift.onchange=()=>applyPattern(findShift(f.completedShift.value));
+      form.querySelector('[data-use-saved-rate]').onclick=()=>{
+        manualRate=false; preferSuggestion=true;
         updatePreview();
       };
       form.oninput = event => {
-        if (event.target === f.job) {
-          const job = chosenJob();
-          if (job?.id !== previousJob) {
-            const rates = shift && job?.id === shift.workplaceId ? shift : job;
-            f.rate.value = rates?.rate || '';
-            f.tax.value = rates?.taxPercent || '';
-            previousJob = job?.id;
+        const input=event.target;
+        if (input===f.job) {
+          const job=chosenJob();
+          if (job?.id!==previousJob) {
+            const original=shift && job?.id===shift.workplaceId ? shift : job;
+            f.tax.value=original?.taxPercent || '';
+            f.rateContext.value=original===shift && shift ? shift.rateContext || 'standard' : usualContext(job?.id);
+            previousJob=job?.id; manualRate=false; holidayChoices.clear();
+            paintHolidays();
           }
         }
-        if (event.target === f.date) updateSchedule();
-        updatePreview();
+        if (input===f.rate) manualRate=true;
+        if (input===f.publicHoliday && f.date.value) holidayChoices.set(f.date.value,input.checked);
+        if (input.dataset.holidayDate) holidayChoices.set(input.dataset.holidayDate,input.checked);
+        if (input===f.date) datesChanged();
+        else updatePreview();
       };
-      updateSchedule();
-      updatePreview();
+      datesChanged();
+      let saving=false;
       form.onsubmit = event => {
         event.preventDefault();
+        if (saving) return;
         if (shift && JSON.stringify(findShift(shift.id)) !== snapshot) return error('This shift changed. Reopen it to edit the latest version.');
-        const record = draft();
-        if (!record) return error('Enter a workplace and check the shift times, break and optional pay settings.');
-        if (record.status === 'finished' && !ended(record)) return error('A finished shift must end in the past.');
+        const {days,existing}=destinationDates();
+        if (!days.length && existing.length) return error('This shift is already scheduled on every selected date.');
+        if (!days.length) return error('Choose at least one date. To select a range, choose both its start and end.');
+        const now=Date.now();
+        const records=days.map(date=>draft(date,now));
+        if (records.some(row=>!row)) return error('Enter a workplace and check the shift times, break and optional pay settings.');
+        const record=records[0];
+        if (record.status==='finished' && !ended(record)) return error('A finished shift must end in the past.');
         if (record.payment && record.payment.date < endDate(record)) return error('The shift must finish by the deposit date.');
-        let job = chosenJob();
-        if (!job) {
-          job = {id:uid(), name:record.place, rate:record.rate, taxPercent:record.taxPercent};
-          state.workplaces.push(job);
-          record.workplaceId = job.id;
+        let job=chosenJob();
+        const isNewWorkplace=!job;
+        if (!job) job={id:uid(), name:record.place, rate:0, taxPercent:record.taxPercent};
+        for (const entry of records) {
+          entry.workplaceId=job.id;
+          if (!shift) entry.id=uid();
         }
-        if (shift) state.shifts = state.shifts.map(s => s.id === record.id ? record : s);
-        else state.shifts.push({...record, id:uid()});
-        if (!shift || view === 'day' || view === 'month') {
-          selectedDate = record.date;
-          month = record.date.slice(0,7);
-          if (!shift) view = 'day';
+        saving=true;
+        if (isNewWorkplace) state.workplaces.push(job);
+        if (shift) state.shifts=state.shifts.map(s=>s.id===record.id ? record : s);
+        else state.shifts=state.shifts.concat(records);
+        if (!shift || view==='day' || view==='month') {
+          selectedDate=record.date;
+          month=record.date.slice(0,7);
+          if (!shift) view='day';
         }
         commit();
         if (shift) return openShift(shift.id);
-        focusTarget = root.querySelector('#cal-agenda-heading');
-        if (event.submitter?.name === 'another') shiftForm(null,job);
+        if (document.body.dataset.view!=='calendar') setTab('calendar');
+        focusTarget=root.querySelector('#cal-agenda-heading');
+        if (event.submitter?.name==='another') shiftForm(null,job);
         else dialog.close();
       };
     });
   }
 
-  function openShift(id, revealDay = false) {
+  function openShift(id, revealDay = false, lastChange = null) {
     const shift = findShift(id);
     if (!shift) return;
     mount();
@@ -539,14 +667,17 @@ const MitoCalendar = (() => {
       if (shift.payment) buttons.push(actionButton('undo-pay','Undo payment'));
       else buttons.push(actionButton('reopen','Reopen shift'), actionButton('cancel','Cancel shift'));
     } else buttons.push(actionButton('reopen','Restore shift','',true));
+    buttons.push(actionButton('copy','Copy to other dates'));
     const rows = [
       ['Status',payroll(shift)],['Shift date',dayName(shift.date) + ' ' + shift.date.slice(0,4)],
       ['Time',shift.start + '–' + shift.end + (shift.end < shift.start ? ' (+1 day)' : '')],
       ['Paid time',duration(paidMinutes(shift)) + ' · ' + shift.breakMinutes + 'm unpaid break']
     ];
     if (shift.payment) rows.push(['Deposit',money(shift.payment.amount) + ' · ' + shift.payment.date]);
-    showDialog(shift.place, `<dl class="cal-detail">${rows.map(([k,v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    const feedback = lastChange ? `<div class="cal-change"><span role="status">${esc(lastChange.message)}</span>${actionButton('undo-change','Undo')}</div>` : '';
+    showDialog(shift.place, `${feedback}<dl class="cal-detail">${rows.map(([k,v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       <details class="cal-options"><summary>Pay estimate</summary><dl class="cal-detail">
+        ${shift.rateContext==='casual' ? '<div><dt>Rate type</dt><dd>Casual</dd></div>' : ''}${shift.publicHoliday ? '<div><dt>Day type</dt><dd>Public holiday</dd></div>' : ''}
         <div><dt>Hourly rate</dt><dd>${money(shift.rate)}</dd></div>
         <div><dt>Estimated pre-tax</dt><dd>${money(expected.gross/100)}</dd></div>
         <div><dt>Estimated after tax (${shift.taxPercent}%)</dt><dd>${money(expected.net/100)}</dd></div>
@@ -558,19 +689,26 @@ const MitoCalendar = (() => {
         if (JSON.stringify(current) !== snapshot) return openShift(id);
         const action = button.dataset.cal;
         if (action === 'edit') return shiftForm(shift);
+        if (action === 'copy') return shiftForm(null, null, shift);
         if (action === 'pay') return paymentForm(shift);
+        if (action === 'undo-change' && lastChange) {
+          current.status = lastChange.status;
+          current.payment = lastChange.payment;
+          commit();
+          return openShift(id);
+        }
         if (action === 'finish' && !ended(shift)) return error('The scheduled finish time is in the future. Edit the finish time if you left early.');
         const messages = {
-          finish: 'Record ' + duration(paidMinutes(shift)) + ' on ' + shift.date + '?',
-          cancel: shift.status === 'finished' ? 'Cancel this shift and remove its confirmed hours?' : 'Cancel this scheduled shift?',
-          reopen: shift.status === 'finished' ? 'Reopen this shift and remove its confirmed hours?' : 'Restore this shift to your schedule?',
-          'undo-pay': 'Remove this deposit from income and mark the shift as awaiting pay?'
+          finish: duration(paidMinutes(shift)) + ' recorded.',
+          cancel: shift.status === 'finished' ? 'Shift cancelled. Confirmed hours removed.' : 'Shift cancelled.',
+          reopen: shift.status === 'finished' ? 'Shift reopened. Confirmed hours removed.' : 'Shift restored to your schedule.',
+          'undo-pay': 'Deposit removed. This shift is awaiting pay.'
         };
-        if (!window.confirm(messages[action])) return;
+        const previous = {status:current.status, payment:current.payment, message:messages[action]};
         if (action === 'undo-pay') current.payment = null;
         else current.status = {finish:'finished',cancel:'cancelled',reopen:'scheduled'}[action];
         commit();
-        openShift(id);
+        openShift(id, false, previous);
       };
     });
   }
