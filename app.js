@@ -37,20 +37,35 @@ function init(){
 
 function gid(id){return document.getElementById(id)}
 function wire(){
+  for(const host of document.querySelectorAll('[data-shift-agenda]')) {
+    host.addEventListener('click',event=>{
+      const row=event.target.closest('[data-cal="shift"]');
+      if(row) MitoCalendar.openShift(row.dataset.key);
+    });
+  }
+  gid('expenseAgendaToday').addEventListener('click',()=>{
+    const dates=Array.from(gid('expenseShiftAgenda').querySelectorAll('time[datetime]'));
+    const nearest=dates.find(day=>day.dateTime>=todayISO()) || dates.at(-1);
+    const row=nearest?.closest('section').querySelector('.cal-shift');
+    if(row) { row.scrollIntoView({block:'nearest'}); row.focus({preventScroll:true}); }
+  });
   gid('addSmartBtn').addEventListener('click', addSmart);
   el.quickEntry.addEventListener('input', ()=>renderSmartHint());
   gid('quickCategory').addEventListener('change', ()=>renderSmartHint());
-  gid('quickType').addEventListener('change',()=>{ renderSmartHint(); el.quickEntry.focus(); });
+  gid('quickType').addEventListener('change',()=>{
+    const samples={expense:'Print 20',income:'Print 20',work:'Studio 7.5',shift:'LMH 6 230 14 Aug'};
+    el.quickEntry.placeholder=samples[gid('quickType').value];
+    renderSmartHint();
+    el.quickEntry.focus();
+  });
+  gid('viewQuickShift').addEventListener('click',event=>MitoCalendar.openShift(event.currentTarget.dataset.id));
   el.quickEntry.addEventListener('keydown', e=>{if(e.key==='Enter') addSmart();});
   document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>setTab(btn.dataset.tab)));
   (gid('settingsBtn')||gid('openSettings'))?.addEventListener('click',()=>el.settingsBg.classList.add('show'));
   gid('closeSettings')?.addEventListener('click',()=>el.settingsBg.classList.remove('show'));
-  el.settingsBg?.addEventListener('click',e=>{if(e.target===el.settingsBg) el.settingsBg.classList.remove('show');});
   gid('closeEdit')?.addEventListener('click',closeEdit);
   gid('reportBtn')?.addEventListener('click',()=>{el.reportMonth.value=shownMonth(); populateReportControls(); el.reportYear.value=shownMonth().slice(0,4); el.reportBg.classList.add('show'); renderReport();});
   gid('closeReport')?.addEventListener('click',()=>el.reportBg.classList.remove('show'));
-  el.reportBg?.addEventListener('click',e=>{if(e.target===el.reportBg) el.reportBg.classList.remove('show');});
-  el.editBg?.addEventListener('click',e=>{if(e.target===el.editBg) closeEdit();});
   gid('themeToggleBtn').addEventListener('click',()=>{ state.theme=state.theme==='light'?'dark':'light'; applyTheme(); afterChange(false); });
   gid('paletteChoices').addEventListener('change', event => setDevicePalette(event.target.value));
   window.addEventListener('storage', event => { if (event.key === paletteKey || event.key === null) applyTheme(); });
@@ -108,18 +123,21 @@ function loadState(){
     const main=gid('mainContent');
     main.innerHTML='<h1>Mito</h1><h2>Saved data could not be opened</h2><p>Keep this browser storage intact. Download the original data for recovery.</p><button class="enterBtn" id="recoverData">Download original data</button>';
     document.querySelector('nav').hidden=true;
-    gid('recoverData').onclick=()=>{try { downloadBlob('mito-recovery.txt', new Blob([localStorage.getItem(KEY)||''],{type:'text/plain'})); } catch { alert('Browser storage is unavailable. Check your site permissions.'); }};
+    gid('recoverData').onclick=()=>{try { downloadBlob('mito-recovery.txt', new Blob([localStorage.getItem(KEY)||''],{type:'text/plain'})); } catch { MitoDialogs.notify('Browser storage is unavailable. Check your site permissions.',true); }};
     throw error;
   }
 }
 function normalizeCategories(list){ const merged=(list||[]).map(x=>String(x||'').trim()).filter(Boolean); return [...new Set(merged)]; }
 function saveState(){ MitoSync.save(); }
 function afterChange(closeSettingsToo){
+  let saved=true;
   try { saveState(); } catch (error) {
-    alert('This change could not be saved on this device. Download a backup from Settings before closing Mito. '+error.message);
+    saved=false;
+    MitoDialogs.notify('This change could not be saved on this device. Download a backup from Settings before closing Mito. '+error.message,true);
   }
   populateYearOptions(); render();
-  if(closeSettingsToo) el.settingsBg.classList.remove('show');
+  if(saved && closeSettingsToo) el.settingsBg.classList.remove('show');
+  return saved;
 }
 
 
@@ -157,7 +175,7 @@ function renameCategory(oldName,newName){
 }
 function deleteCategory(name){
   if(state.expenses.some(row=>row.category===name)){
-    alert('This category still has expenses. Merge it into another category first.');
+    MitoDialogs.notify('This category still has expenses. Merge it into another category first.',true);
     return;
   }
   state.customCategories=(state.customCategories||[]).filter(x=>x!==name);
@@ -235,7 +253,7 @@ function setTab(tab){
 }
 
 function parseSmartInput(raw){
-  return MitoQuickEntry.parse(raw,state.expenses,state.customCategories,gid('quickType').value);
+  return MitoQuickEntry.parse(raw,state.expenses,state.customCategories,gid('quickType').value,todayISO());
 }
 
 function categoryFor(item){
@@ -262,10 +280,18 @@ function quickEntryWithCategory(){
 
 function renderSmartHint(message){
   const entry=quickEntryWithCategory();
+  gid('addSmartBtn').textContent=entry?.type==='shift' ? 'Save shift' : 'Save';
+  gid('viewQuickShift').hidden=true;
   el.smartHint.textContent=message || (entry && (entry.error || describeQuickEntry(entry))) || '';
 }
 
 function describeQuickEntry(entry){
+  if(entry.type==='shift') {
+    const date=new Date(entry.date+'T12:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'});
+    const span=entry.start+'–'+entry.end+(entry.end<entry.start?' (+1 day)':'');
+    const pause=entry.breakMinutes ? entry.breakMinutes+' min break' : 'No break';
+    return ['Shift',entry.place,date,span,pause].join(' · ');
+  }
   if(entry.type==='work') return `Hours · ${entry.place || 'Work'} · ${entry.hours} h`;
   if(entry.type==='income') return `Income · ${entry.label} · ${money(entry.amount)}`;
   return `Expense · ${entry.item} · ${money(entry.amount)} · ${tidyCategory(entry.category)}`;
@@ -274,6 +300,17 @@ function describeQuickEntry(entry){
 function addSmart(){
   const entry=quickEntryWithCategory();
   if(!entry || entry.error){ renderSmartHint(entry?.error || 'Enter an item and amount.'); return; }
+  if(entry.type==='shift'){
+    const saved=MitoCalendar.scheduleQuickShift(entry);
+    if(saved.error){ renderSmartHint(saved.error); return; }
+    el.quickEntry.value='';
+    const label=saved.duplicate ? 'Already scheduled' : 'Added';
+    renderSmartHint(label+' · '+describeQuickEntry({...saved.shift,type:'shift'}));
+    const view=gid('viewQuickShift');
+    view.dataset.id=saved.shift.id;
+    view.hidden=false;
+    return;
+  }
   const base={id:uid(),date:todayISO()};
   if(entry.type==='expense'){
     const category=tidyCategory(entry.category);
@@ -353,6 +390,10 @@ function render(){
   renderList(el.incomeList, incomeRows, 'income');
   renderList(el.workList, workRows, 'work');
   if(activeTab==='calendar') MitoCalendar.render();
+  if(activeTab==='expense') {
+    MitoCalendar.renderAgenda(gid('expenseShiftAgenda'));
+    gid('expenseAgendaToday').hidden=!state.shifts.length;
+  }
   if(activeTab==='home') MitoDashboard.render();
   renderSmartHint();
 }
@@ -413,13 +454,13 @@ async function copyBackup(){
   const payload = el.backupText ? el.backupText.value : JSON.stringify(buildBackupObject(), null, 2);
   try{
     await navigator.clipboard.writeText(payload);
-    alert('Backup copied.');
+    MitoDialogs.notify('Backup copied.');
   }catch(e){
     if(el.backupText){
       el.backupText.focus();
       el.backupText.select();
     }
-    alert('Backup text selected. Copy it manually.');
+    MitoDialogs.notify('Backup text selected. Copy it manually.');
   }
 }
 
@@ -446,21 +487,20 @@ function readFileAsText(file){
 
 function importFromTextBox(){
   const raw = String(el.backupText?.value || '').trim();
-  if(!raw){ alert('Paste JSON or text first.'); return; }
+  if(!raw){ MitoDialogs.notify('Paste JSON or text first.'); return; }
   try{
     if(raw.startsWith('{') || raw.startsWith('[')) importJsonText(raw);
     else importTextData(raw);
-    afterChange(true);
-    alert('Imported from text.');
+    if (afterChange(true)) MitoDialogs.notify('Imported from text.');
   }catch(err){
-    alert('Import failed: ' + (err && err.message ? err.message : err));
+    MitoDialogs.notify('Import failed. ' + (err && err.message ? err.message : err),true);
   }
 }
 
 async function importBackup(){
   const input=gid('importFile');
   const file=input && input.files ? input.files[0] : null;
-  if(!file){ alert('Choose a file first.'); return; }
+  if(!file){ MitoDialogs.notify('Choose a file first.'); return; }
   try{
     const name=(file.name||'').toLowerCase();
     if(name.endsWith('.json')){
@@ -476,11 +516,10 @@ async function importBackup(){
     }
     input.value='';
     el.importFileName.textContent='No file selected.';
-    afterChange(true);
-    alert('Import complete.');
+    if (afterChange(true)) MitoDialogs.notify('Import complete.');
   }catch(err){
     console.error(err);
-    alert('Import failed: ' + (err && err.message ? err.message : 'Please check the file format.'));
+    MitoDialogs.notify('Import failed. ' + (err && err.message ? err.message : 'Please check the file format.'),true);
   }
 }
 
@@ -691,8 +730,16 @@ function selectWorkDate(date){
   fortnightOffset=(Date.parse(selected.start+'T00:00:00Z')-Date.parse(current.start+'T00:00:00Z'))/(14*86400000);
   render();
 }
-function deleteEntry(type, id){
-  if (!confirm('Delete this entry?')) return;
+async function deleteEntry(type, id){
+  const existing=state[type]?.find(row=>String(row.id)===String(id));
+  if (!existing) return;
+  const snapshot=JSON.stringify(existing);
+  const label=existing.item || existing.place || 'Entry';
+  if (!await MitoDialogs.ask('Delete entry?',label+' · '+existing.date,'Delete entry','Keep entry')) return;
+  if (JSON.stringify(state[type].find(row=>String(row.id)===String(id)))!==snapshot) {
+    MitoDialogs.notify('The entry changed on another device. Review it before deleting.',true);
+    return;
+  }
   if(type==='expenses') state.expenses = state.expenses.filter(x=>String(x.id)!==String(id));
   else if(type==='income') state.income = state.income.filter(x=>String(x.id)!==String(id));
   else if(type==='work') state.work = state.work.filter(x=>String(x.id)!==String(id));

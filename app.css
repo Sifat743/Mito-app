@@ -113,6 +113,15 @@ body.light .danger{background:rgba(179,52,52,.08);color:#822}
 .hidden{display:none !important}
 .sheetBg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:99}
 .sheetBg.show{display:flex}
+.mito-backdrop { position:absolute; inset:0; display:block; width:100%; height:100%; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+.mito-layer { position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; padding:0; border:0; overflow:hidden; background:transparent; color:var(--text); }
+.mito-layer[open] { display:grid; place-items:center; }
+.mito-layer::backdrop { background:rgb(0 0 0 / .6); }
+.mito-layer .mito-sheet { position:relative; width:min(30rem,calc(100% - 1.5rem)); max-height:88vh; max-height:88dvh; overflow:auto; overscroll-behavior:contain; padding:1.15rem; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:1.2rem; box-shadow:var(--shadow); }
+.sheetBg > .sheet { position:relative; }
+.mito-confirm h2 { margin:0; font-size:1.2rem; }
+.mito-confirm .cal-actions { justify-content:flex-end; }
+.mito-notice { position:fixed; bottom:calc(5rem + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); z-index:130; width:max-content; max-width:calc(100% - 2rem); display:flex; align-items:center; gap:.75rem; padding:.65rem; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:.7rem; box-shadow:var(--shadow); }
 .sheet{width:100%;max-width:580px;margin:0 auto;background:var(--card);color:var(--text);border-radius:24px 24px 0 0;padding:18px 14px calc(18px + env(safe-area-inset-bottom));border:1px solid var(--border);box-shadow:0 -18px 42px rgba(0,0,0,.35);max-height:88vh;overflow:auto}
 .sheetHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .sheetTitle{font-size:1rem;font-weight:800}
@@ -168,6 +177,17 @@ h1,h2,h3,p { margin:0; }
 .topbar .iconBtn { font-size:.87rem; padding:.55rem .75rem; background:transparent; }
 .topbar .iconBtn:hover, .topbar .iconBtn:focus-visible { background:var(--card2); }
 .topbar #settingsBtn { border:1px solid var(--border); }
+.topbar #quickSync { color:var(--accent); }
+#viewQuickShift { margin-top:.55rem; }
+@media (max-width:440px) {
+  .topbar .topActions { gap:0; }
+  .topbar .topActions .iconBtn { padding-inline:.4rem; }
+  .topbar .brand { gap:.35rem; }
+}
+@media (max-width:365px) {
+  .topbar .topActions .iconBtn { font-size:.8rem; padding-inline:.33rem; }
+  .topbar .brandMark { display:none; }
+}
 .searchInline.open { margin:0 0 1rem; width:100%; max-width:none; opacity:1; padding:.25rem .35rem; border-radius:.8rem; }
 .searchInline input { flex:1; width:0; min-width:0; }
 .searchScopeInline { min-width:0; }

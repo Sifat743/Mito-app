@@ -19,6 +19,7 @@
     <header class="topbar">
       <h1 class="brand"><span class="brandMark" aria-hidden="true"><i></i><i></i><i></i></span>Mito</h1>
       <div class="topActions">
+        <button class="iconBtn" id="quickSync" type="button" aria-label="Sync now">Sync</button>
         <button class="iconBtn" id="searchToggleBtn" aria-expanded="false" aria-controls="searchInline">Search</button>
         <button class="iconBtn" id="reportBtn">Report</button>
         <button class="iconBtn" id="settingsBtn">Settings</button>
@@ -66,7 +67,9 @@
       <div id="homeQuickSlot"></div>
       <section class="dashUpcoming" aria-labelledby="upcomingHeading">
         <div class="dashSectionHeading"><h3 id="upcomingHeading">Upcoming shifts</h3><button class="sheetBtn" type="button" id="dashboardAddShift">Add shift</button></div>
+        <button class="miniBtn" type="button" id="homeAgendaToggle" aria-controls="homeShiftAgenda" aria-expanded="false">Show all shifts</button>
         <div id="upcomingList" class="list dashScroll" role="region" aria-labelledby="upcomingHeading" tabindex="0"></div>
+        <div id="homeShiftAgenda" data-shift-agenda tabindex="-1" hidden></div>
         <button id="dashboardReviewShifts" type="button" class="miniBtn" hidden>Confirm hours for past shifts</button>
       </section>
     </section>
@@ -75,18 +78,19 @@
       <div class="quickEntryHead">
         <h2 id="quickHeading"><label for="quickEntry">Quick entry</label></h2>
         <select id="quickType" class="miniBtn" aria-label="Default quick entry type">
-          <option value="expense">Expense</option><option value="income">Income</option><option value="work">Hours</option>
+          <option value="expense">Expense</option><option value="income">Income</option><option value="work">Hours</option><option value="shift">Shift</option>
         </select>
       </div>
       <div class="quickWrap">
         <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp" enterkeyhint="done" autocomplete="off">
         <button class="enterBtn" id="addSmartBtn" type="button">Save</button>
       </div>
-      <p class="quickSub" id="quickHelp">Choose a type, or end your entry with <b>income / I</b> or <b>work / H</b>.</p>
+      <p class="quickSub" id="quickHelp">End with <b>income / I</b> or <b>work / H</b>. For a shift, try <b>S LMH 6 230 14 Aug</b>.</p>
       <label class="field quickCategory" id="quickCategoryField" hidden>Category for this item
         <select class="input" id="quickCategory"></select>
       </label>
       <div class="hint" id="smartHint" aria-live="polite"></div>
+      <button class="miniBtn" type="button" id="viewQuickShift" hidden>View shift</button>
     </section>
 
     </div>
@@ -108,7 +112,10 @@
     </section>
 
     <div class="panel hidden" id="expensePanel">
-
+      <section class="expenseAgenda" aria-labelledby="expenseAgendaHeading">
+        <div class="dashSectionHeading"><h3 id="expenseAgendaHeading">All shifts</h3><button class="miniBtn" type="button" id="expenseAgendaToday" hidden>Jump to today</button></div>
+        <div id="expenseShiftAgenda" data-shift-agenda tabindex="-1"></div>
+      </section>
       <div class="fortRow">
         <div class="panelTitle">Category summary</div>
         <button class="miniBtn" id="toggleExpenseSummary" aria-label="Category summary">▾</button>
@@ -269,6 +276,7 @@
   <script src="quick-entry.js"></script>
   <script src="dashboard.js"></script>
   <script src="shift-rates.js"></script>
+  <script src="sa-holidays.js"></script>
   <script src="shift-dates.js"></script>
   <script src="calendar.js"></script>
   <script src="sync.js"></script>

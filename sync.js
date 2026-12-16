@@ -7,7 +7,7 @@ const MitoSync = (() => {
   const dict = () => Object.create(null);
   const makeId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
   let app, previous, timer, running = false, repeat = false;
-  let storageKey, writer, controls, checking = false;
+  let storageKey, writer, controls, checking = false, manualSync = false;
   const configKey = () => storageKey + '.connection';
   const pendingPrefix = repo => storageKey + '.changes.' + repo + ':';
   const markerKey = repo => storageKey + '.synced.' + repo;
@@ -190,7 +190,8 @@ const MitoSync = (() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const reply = await fetch('https://api.github.com/repos/' + config.repo + path, {
+      const route = config.repo ? '/repos/' + config.repo + path : path;
+      const reply = await fetch('https://api.github.com' + route, {
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         signal: controller.signal, ...options,
         headers: {
@@ -220,6 +221,24 @@ const MitoSync = (() => {
       throw new Error('Choose a private repository created for your Mito data.');
     }
     return reply.body;
+  }
+
+  function repositoryName(input) {
+    const name = input.toLowerCase().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '').replace(/\.git$/, '');
+    if (!/^[a-z\d-]+\/[a-z\d_.-]+$/.test(name) || ['.', '..'].includes(name.split('/')[1]) || name === 'sifat743/mito-app') return '';
+    return name;
+  }
+
+  async function findRepository(token) {
+    announce('Looking for a private repository…');
+    const reply = await request({token}, '/user/repos?visibility=private&per_page=2');
+    if (reply.status !== 200) throw serviceError(reply.status);
+    if (!Array.isArray(reply.body) || reply.body.length !== 1 || reply.body[0]?.private !== true) {
+      throw new Error('Enter the name or URL of your private Mito data repository.');
+    }
+    const repo = repositoryName(reply.body[0].full_name || '');
+    if (!repo) throw new Error('Choose a separate private repository for your data.');
+    return repo;
   }
 
   async function readFile(config) {
@@ -291,21 +310,64 @@ const MitoSync = (() => {
     throw new Error('Another device is syncing. Mito will retry.');
   }
 
+  function setManualSync(active) {
+    manualSync = active;
+    for (const button of [controls.quick, controls.now]) {
+      button.disabled = active;
+      button.setAttribute('aria-busy', String(active));
+    }
+  }
+
+  function syncNow() {
+    if (!connection()?.token) {
+      document.getElementById('settingsBtn').click();
+      // Let the settings sheet finish its initial focus management first.
+      queueMicrotask(() => {
+        const heading = document.getElementById('syncHeading');
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'nearest'});
+      });
+      return;
+    }
+    if (manualSync) return;
+    setManualSync(true);
+    MitoDialogs.notify('Syncing…');
+    schedule();
+  }
+
   async function run() {
     if (running) { repeat = true; return; }
     const config = connection();
-    if (!config?.token) return;
-    if (!navigator.onLine) { announce('Offline. Changes will sync when you reconnect.'); return; }
+    const requested = manualSync;
     running = true;
+    let message = 'The sync connection changed.';
+    let failed = false;
     try {
+      if (!config?.token) return;
+      if (!navigator.onLine) {
+        message = 'Offline. Changes will sync when you reconnect.';
+        announce(message);
+        return;
+      }
       capture();
       if (navigator.locks?.request) await navigator.locks.request(storageKey, () => exchange(config));
       else await exchange(config);
-      if (sameConnection(config)) showConnection();
+      if (sameConnection(config)) {
+        showConnection();
+        if (requested) message = pending(config.repo).size ? 'New changes are queued for sync.' : 'Sync complete.';
+      }
     } catch (error) {
-      if (sameConnection(config)) announce('Sync paused. ' + error.message);
+      if (sameConnection(config)) {
+        message = 'Sync paused. ' + error.message;
+        failed = true;
+        announce(message);
+      }
     } finally {
       running = false;
+      if (requested) {
+        setManualSync(false);
+        MitoDialogs.notify(message, failed);
+      }
       if (repeat) { repeat = false; schedule(200); }
     }
   }
@@ -328,20 +390,30 @@ const MitoSync = (() => {
     event.preventDefault();
     if (checking) return;
     if (window.isSecureContext === false) { announce('Open Mito over HTTPS before connecting your repository.'); return; }
-    const repo = controls.repo.value.trim().toLowerCase();
+    const input = controls.repo.value.trim();
+    let repo = repositoryName(input);
     const token = controls.token.value.trim();
-    if (!/^[a-z\d-]+\/[a-z\d_.-]+$/.test(repo) || ['.', '..'].includes(repo.split('/')[1]) || repo === 'sifat743/mito-app') {
-      announce('Enter the owner/name of a separate private data repository.');
+    if (input && !repo) {
+      announce('Enter a private GitHub repository URL or owner/name for your data.');
       return;
     }
     if (!/^github_pat_[a-z\d_]+$/i.test(token)) { announce('Enter a fine-grained GitHub token.'); return; }
-    const config = {repo, token};
     const old = connection();
-    if (old && old.repo !== repo && !window.confirm('Merge the records currently on this device into ' + repo + '?')) return;
     checking = true;
     controls.submit.disabled = true;
-    announce('Checking private repository access…');
+    controls.token.disabled = true;
+    controls.repo.disabled = true;
     try {
+      if (!repo) repo = await findRepository(token);
+      const switching = old && old.repo !== repo;
+      if (switching || !input) {
+        const approved = await MitoDialogs.ask(switching ? 'Switch sync repository?' : 'Connect this device?',
+          'Merge the records on this device with the private repository '+repo+'?',
+          'Merge records', switching ? 'Keep current repository' : 'Cancel');
+        if (!approved) { showConnection(); return; }
+      }
+      const config = {repo, token};
+      announce('Checking private repository access…');
       await privateRepo(config);
       if (!sameConnection(old)) throw new Error('Connection changed in another tab. Try again.');
       const current = snapshot(app.state, app.defaults);
@@ -364,6 +436,8 @@ const MitoSync = (() => {
     } finally {
       checking = false;
       controls.submit.disabled = false;
+      controls.token.disabled = false;
+      controls.repo.disabled = false;
     }
   }
 
@@ -373,17 +447,19 @@ const MitoSync = (() => {
     writer = makeId();
     const panel = document.getElementById('syncPanel');
     panel.innerHTML = `<section aria-labelledby="syncHeading">
-      <h4 id="syncHeading">Device sync</h4>
+      <h4 id="syncHeading" tabindex="-1">Device sync</h4>
       <p id="syncStatus" class="small" role="status"></p>
       <form id="syncSetup">
-        <p class="small">Connect your phone first to share its existing records. Use the same private data repository on each device.</p>
-        <ol class="small">
-          <li><a href="https://github.com/new" target="_blank" rel="noopener noreferrer">Create a private GitHub repository</a> for your data and include a README.</li>
-          <li><a href="https://github.com/settings/personal-access-tokens/new?name=Mito%20sync&amp;contents=write" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>. Select only that repository and give Contents read and write access.</li>
-        </ol>
-        <div class="field"><label for="syncRepo">Private data repository</label><input class="input" id="syncRepo" required placeholder="your-name/mito-data" autocapitalize="none" spellcheck="false"></div>
-        <div class="field"><label for="syncToken">Fine-grained access token</label><input class="input" id="syncToken" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-        <p class="small">Mito remembers the token in this browser. Connect on a device you trust. GitHub keeps your synced records in the repository’s commit history.</p>
+        <p class="small">Connect once on each device. Start with the device that has your records.</p>
+        <details><summary>How to get a sync token</summary>
+          <ol class="small">
+            <li>Use your existing Mito data repository or <a href="https://github.com/new" target="_blank" rel="noopener noreferrer">create a private one</a> with a README.</li>
+            <li><a href="https://github.com/settings/personal-access-tokens/new?name=Mito%20sync&amp;contents=write" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a> with Contents read and write access to just that repository.</li>
+          </ol>
+        </details>
+        <div class="field"><label for="syncToken">GitHub sync token</label><input class="input" id="syncToken" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="syncRepo">Private repository URL or name (optional)</label><input class="input" id="syncRepo" placeholder="Find from token" autocapitalize="none" spellcheck="false"></div>
+        <p class="small">Mito stores the token in this browser. GitHub keeps a history of synced records in your private repository.</p>
         <button class="sheetBtn" id="syncSubmit" type="submit">Connect and merge records</button>
       </form>
       <div id="syncActions" hidden><div class="sheetBtns">
@@ -392,9 +468,11 @@ const MitoSync = (() => {
       </div></div></section>`;
     const get = id => document.getElementById(id);
     controls = {status:get('syncStatus'), setup:get('syncSetup'), actions:get('syncActions'), repo:get('syncRepo'),
+      quick:get('quickSync'), now:get('syncNow'),
       token:get('syncToken'), submit:get('syncSubmit')};
     controls.setup.addEventListener('submit', connect);
-    get('syncNow').addEventListener('click', () => schedule());
+    controls.quick.addEventListener('click', syncNow);
+    controls.now.addEventListener('click', syncNow);
     get('syncDisconnect').addEventListener('click', () => {
       const config = connection();
       if (config) localStorage.setItem(configKey(), JSON.stringify({repo:config.repo}));

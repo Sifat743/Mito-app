@@ -15,6 +15,100 @@ const MitoShiftDates = (() => {
     return result;
   }
 
+  // Including the days at either end of the month lets a single gesture cross
+  // a month boundary. The six-week grid stays still as the user moves through it.
+  function monthDays(month) {
+    const first = month+'-01';
+    const offset = (new Date(first+'T12:00:00Z').getUTCDay()+6)%7;
+    return Array.from({length:42}, (_,i) => {
+      const day=dates.shiftDate(first,i-offset);
+      return dates.validDate(day) && day>='0001-01-01' ? day : '';
+    });
+  }
+
+  function enableSweep(grid, selectRange) {
+    const cells=()=>grid.querySelectorAll('[data-sweep-day]');
+    let press=null, timer, suppressClick=false;
+    function clear() {
+      clearTimeout(timer);
+      if (press?.active) for (const cell of cells()) cell.classList.remove('cal-swept');
+      press=null;
+    }
+    function paint(last) {
+      press.last=last;
+      for (const cell of cells()) {
+        const day=cell.dataset.sweepDay;
+        cell.classList.toggle('cal-swept',
+          (day>=press.first && day<=last) || (day>=last && day<=press.first));
+      }
+    }
+    function start(target,x,y) {
+      clear();
+      suppressClick=false;
+      const first=target.closest('[data-sweep-day]')?.dataset.sweepDay;
+      if (!first) return;
+      press={first,last:first,x,y,active:false};
+      timer=setTimeout(()=>{
+        if (!grid.isConnected) return clear();
+        press.active=true;
+        paint(first);
+      },340);
+    }
+    function move(x,y,event,isTouch) {
+      if (!press) return;
+      if (!press.active) {
+        if (Math.hypot(x-press.x,y-press.y)<8) return;
+        if (isTouch) return clear();  // A normal swipe should scroll the page.
+        clearTimeout(timer);
+        press.active=true;
+      }
+      if (event.cancelable) event.preventDefault();
+      const cell=grid.ownerDocument.elementFromPoint(x,y)?.closest('[data-sweep-day]');
+      if (cell && grid.contains(cell) && cell.dataset.sweepDay!==press.last) paint(cell.dataset.sweepDay);
+    }
+    function finish(event) {
+      if (!press?.active) { clear(); return; }
+      event.preventDefault();
+      const days=inclusiveRange(press.first,press.last);
+      clear();
+      suppressClick=true;
+      selectRange(days);
+    }
+    // Blocking touchmove only after the hold preserves ordinary scrolling and
+    // prevents the browser from claiming a vertical range gesture mid-selection.
+    grid.addEventListener('touchstart',event=>{
+      if (event.touches.length!==1) { clear(); return; }
+      const touch=event.touches[0];
+      start(event.target,touch.clientX,touch.clientY);
+    },{passive:true});
+    grid.addEventListener('touchmove',event=>{
+      if (event.touches.length!==1) { clear(); return; }
+      const touch=event.touches[0];
+      move(touch.clientX,touch.clientY,event,true);
+    },{passive:false});
+    grid.addEventListener('touchend',finish,{passive:false});
+    grid.addEventListener('touchcancel',clear);
+    grid.addEventListener('pointerdown',event=>{
+      if (event.pointerType==='touch' || event.button!==0 || !event.isPrimary) return;
+      start(event.target,event.clientX,event.clientY);
+    });
+    grid.addEventListener('pointermove',event=>{
+      if (event.pointerType==='touch' || !press || !(event.buttons & 1)) return;
+      move(event.clientX,event.clientY,event,false);
+      if (press?.active && !grid.hasPointerCapture(event.pointerId)) grid.setPointerCapture(event.pointerId);
+    });
+    grid.addEventListener('pointerup',event=>{ if (event.pointerType!=='touch') finish(event); });
+    grid.addEventListener('pointercancel',event=>{ if (event.pointerType!=='touch') clear(); });
+    grid.addEventListener('pointerleave',event=>{
+      if (event.pointerType!=='touch' && !grid.hasPointerCapture(event.pointerId)) clear();
+    });
+    grid.addEventListener('click',event=>{
+      if (suppressClick && event.detail) { event.preventDefault(); event.stopImmediatePropagation(); }
+      suppressClick=false;
+    },true);
+    grid.addEventListener('contextmenu',event=>{ if (event.target.closest('[data-sweep-day]')) event.preventDefault(); });
+  }
+
   function describe(days) {
     const groups = [];
     for (const day of days) {
@@ -40,7 +134,7 @@ const MitoShiftDates = (() => {
       </div>` : ''}</div>`;
   }
 
-  function mount(form, today, onChange) {
+  function mount(form, today, onChange, initialDates = []) {
     const dateField = form.elements.date;
     const toggle = form.querySelector('[data-multiple]');
     const box = form.querySelector('#cal-selected-dates');
@@ -56,28 +150,39 @@ const MitoShiftDates = (() => {
     const firstDay=()=>month+'-01';
     function draw() {
       const first = new Date(firstDay()+'T12:00:00Z');
-      const monthEnd = new Date(first);
-      monthEnd.setUTCMonth(monthEnd.getUTCMonth()+1,0);
       const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(name=>'<span class="cal-weekday" aria-hidden="true">'+name+'</span>');
-      const offset=(first.getUTCDay()+6)%7;
-      const cells=weekdays.concat(Array(offset).fill('<span aria-hidden="true"></span>'));
-      for (let i=1;i<=monthEnd.getUTCDate();i++) {
-        const iso=month+'-'+String(i).padStart(2,'0');
-        cells.push(`<button type="button" class="cal-day" data-pick-date="${iso}" aria-label="${display(iso,dayFormat)}"
-          aria-pressed="${rangeStart ? rangeStart===iso : selected.has(iso)}" tabindex="${focused===iso ? 0 : -1}">${i}</button>`);
+      const cells=[...weekdays];
+      for (const iso of monthDays(month)) {
+        if (!iso) { cells.push('<span></span>'); continue; }
+        cells.push(`<button type="button" class="cal-day${iso.startsWith(month)?'':' cal-adjacent'}" data-sweep-day="${iso}" data-pick-date="${iso}" aria-label="${display(iso,dayFormat)}"
+          aria-pressed="${rangeStart ? rangeStart===iso : selected.has(iso)}" tabindex="${focused===iso ? 0 : -1}">${Number(iso.slice(-2))}</button>`);
       }
       grid.innerHTML=cells.join('');
       box.querySelector('[data-pick-heading]').textContent=monthFormat.format(first);
       box.querySelector('[data-pick-month="-1"]').disabled=month==='0001-01';
       box.querySelector('[data-pick-month="1"]').disabled=month==='9999-12';
       rangeButton.setAttribute('aria-pressed',String(range));
-      box.querySelector('[data-pick-help]').textContent=!range ? 'Tap each date you want to schedule.' :
+      box.querySelector('[data-pick-help]').textContent=!range ? 'Hold and drag to select consecutive dates, or tap individual days.' :
         rangeStart ? 'Tap the last date in the range.' : 'Tap the first and last dates to replace your selection.';
       const days=[...selected].sort();
       box.querySelector('[data-picked-summary]').textContent=rangeStart ? 'Range begins '+display(rangeStart,shortFormat) :
         days.length ? days.length+' selected · '+describe(days) : 'No dates selected.';
     }
     function focusDay() { grid.querySelector('[tabindex="0"]')?.focus({preventScroll:true}); }
+    function showPicker() {
+      box.hidden=!multiple;
+      dateField.closest('label').hidden=multiple;
+      dateField.required=!multiple;
+      toggle.setAttribute('aria-expanded',String(multiple));
+      toggle.textContent=multiple ? 'Use a single date' : 'Choose multiple dates';
+      if (multiple) draw();
+    }
+    if (initialDates.length>1) {
+      initialDates.forEach(day=>selected.add(day));
+      focused=initialDates[0]; month=focused.slice(0,7);
+      multiple=true;
+      showPicker();
+    }
     toggle.onclick=()=>{
       if (multiple) {
         if (!selected.has(dateField.value)) dateField.value=[...selected].sort()[0] || '';
@@ -89,12 +194,7 @@ const MitoShiftDates = (() => {
         range=false; rangeStart='';
       }
       multiple=!multiple;
-      box.hidden=!multiple;
-      dateField.closest('label').hidden=multiple;
-      dateField.required=!multiple;
-      toggle.setAttribute('aria-expanded',String(multiple));
-      toggle.textContent=multiple ? 'Use a single date' : 'Choose multiple dates';
-      if (multiple) draw();
+      showPicker();
       onChange();
     };
     rangeButton.onclick=()=>{
@@ -112,6 +212,7 @@ const MitoShiftDates = (() => {
       const button=event.target.closest('[data-pick-date]');
       if (!button) return;
       focused=button.dataset.pickDate;
+      month=focused.slice(0,7);
       if (range && rangeStart) {
         selected.clear();
         for (const day of inclusiveRange(rangeStart,focused)) selected.add(day);
@@ -121,6 +222,13 @@ const MitoShiftDates = (() => {
       else selected.add(focused);
       draw(); focusDay(); onChange();
     };
+    enableSweep(grid,days=>{
+      selected.clear();
+      days.forEach(day=>selected.add(day));
+      focused=days[0]; month=focused.slice(0,7);
+      rangeStart=''; range=false;
+      draw(); focusDay(); onChange();
+    });
     grid.onkeydown=event=>{
       const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
       if (!Object.hasOwn(offsets,event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -132,6 +240,6 @@ const MitoShiftDates = (() => {
     return {chosen,isMultiple};
   }
 
-  return {fields,mount,inclusiveRange,describe};
+  return {fields,mount,monthDays,enableSweep,inclusiveRange,describe};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports=MitoShiftDates;

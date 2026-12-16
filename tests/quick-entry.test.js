@@ -2,6 +2,49 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {parse,categoryFor} = require('../quick-entry');
 
+const parseShift = (line, type='expense') => parse(line,[],[],type,'2026-12-16');
+
+test('quick shifts accept compact, 12-hour, 24-hour and day-first Australian input', () => {
+  const expected = {type:'shift',place:'LMH',start:'06:00',end:'14:30',breakMinutes:30,date:'2026-08-14'};
+  assert.deepEqual(parseShift('S LMH 6am to 1430pm 30 14 august 26.'),expected);
+  assert.deepEqual(parseShift('Shift lmh 6 - 2:30 14/08/26'),{...expected,place:'lmh'});
+  assert.deepEqual(parseShift('S LMH 6 230 14 aug'),expected);
+  assert.deepEqual(parseShift('s LMH 0600–1430 14/8'),expected);
+  assert.deepEqual(parseShift('S LMH 6am-230pm 14Aug26'),expected);
+  assert.deepEqual(parseShift('LMH 6 am to 2:30 PM, 14th of August 2026','shift'),expected);
+  assert.deepEqual(parseShift('s LMH 6:00-14:30 on 2026-08-14','income'),expected);
+  assert.deepEqual(parseShift('SHIFT Uniting SA from 7am to 3 pm 45 min break 1 Sept 27'),
+    {type:'shift',place:'Uniting SA',start:'07:00',end:'15:00',breakMinutes:45,date:'2027-09-01'});
+  assert.deepEqual(parseShift('shift 7.5 Corner Shop'),{type:'work',place:'Corner Shop',hours:7.5});
+  assert.equal(parseShift('LMH 8 h','shift').type,'work');
+});
+
+test('a missing break means 30 minutes only for shifts longer than six hours', () => {
+  assert.equal(parseShift('S LMH 6 12 14 Aug').breakMinutes,0);
+  assert.equal(parseShift('S LMH 6 1201 14 Aug').breakMinutes,30);
+  assert.equal(parseShift('S Shop 7 3 0 14/08').breakMinutes,0);
+  assert.equal(parseShift('S Shop 7 3 no break 14/08').breakMinutes,0);
+  assert.equal(parseShift('S Shop 7 3 45 14/08').breakMinutes,45);
+  assert.equal(parseShift('S Shop 7 10 break 15m 14 Aug').breakMinutes,15);
+  assert.deepEqual(parseShift('S Night Clinic 10pm–6am 31/12/26'),{
+    type:'shift',place:'Night Clinic',start:'22:00',end:'06:00',breakMinutes:30,date:'2026-12-31'
+  });
+  assert.equal(parseShift('S Shop 12 am - 6 am 14 Aug').start,'00:00');
+  assert.equal(parseShift('S Shop 6 pm - 12 am 14 Aug').breakMinutes,0);
+  assert.equal(parseShift('S Shop 6 pm - 12 pm 14 Aug').breakMinutes,30);
+});
+
+test('incomplete shifts, bad clocks, impossible dates and invalid breaks stay shift errors', () => {
+  for (const line of ['S','Shift','S 6 230 14 Aug','S LMH 6 230','S LMH 6–6 14 Aug',
+    'S LMH 25:00 to 6 14 Aug','S LMH 6 14:60 14 Aug','S LMH 6 to 7 60 14 Aug',
+    'S LMH 6 230 29/02/26','Shift LMH 6 230 31 April','Shift LMH 7 - 3 15 Augustt 2026']) {
+    const result=parseShift(line);
+    assert.equal(result.type,'shift',line);
+    assert.ok(result.error,line);
+  }
+  assert.equal(parseShift('S Clinic 4 6-2:30 29 Feb 28').date,'2028-02-29');
+});
+
 test('plain entries, I and H match the same label and amount regardless of case', () => {
   assert.deepEqual(parse('Print 20'), {type:'expense',item:'Print',amount:20,category:'Other',explicitCategory:false});
   assert.deepEqual(parse('Print 20 i'), {type:'income',label:'Print',amount:20});

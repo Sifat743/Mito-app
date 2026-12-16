@@ -4,6 +4,7 @@ const MitoCalendar = (() => {
 
   const ledger = typeof module !== 'undefined' && module.exports ? require('./ledger') : MitoLedger;
   const shiftRates = typeof module !== 'undefined' && module.exports ? require('./shift-rates') : MitoShiftRates;
+  const saHolidays = typeof module !== 'undefined' && module.exports ? require('./sa-holidays') : MitoSAHolidays;
   const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
   const states = ['scheduled', 'finished', 'cancelled'];
   const statusNames = {scheduled: 'Scheduled', finished: 'Awaiting pay', cancelled: 'Cancelled'};
@@ -24,7 +25,9 @@ const MitoCalendar = (() => {
   function normalizeWorkplace(row) {
     if (!row || !row.id || !String(row.name || '').trim() ||
         !numberIn(row.rate, 0, 1000000) || !numberIn(row.taxPercent, 0, 100)) return null;
-    return {id: String(row.id), name: String(row.name).trim(), rate: Number(row.rate), taxPercent: Number(row.taxPercent)};
+    const savedRates=shiftRates.savedRates(row.savedRates);
+    return {id: String(row.id), name: String(row.name).trim(), rate: Number(row.rate), taxPercent: Number(row.taxPercent),
+      ...(savedRates.length ? {savedRates} : {})};
   }
 
   function clockMinutes(shift) {
@@ -44,6 +47,12 @@ const MitoCalendar = (() => {
     if (!Number.isInteger(unpaid) || unpaid < 0 || unpaid >= clockMinutes(row)) return null;
     const override = row.paidMinutesOverride == null ? null : Number(row.paidMinutesOverride);
     if (override !== null && (!Number.isInteger(override) || override <= 0 || override > 1500)) return null;
+    let splitPay = {};
+    if (row.holidayClockMinutes != null || row.ordinaryRate != null) {
+      if (!row.publicHoliday || !Number.isInteger(row.holidayClockMinutes) || row.holidayClockMinutes <= 0 ||
+          row.holidayClockMinutes >= clockMinutes(row) || !numberIn(row.ordinaryRate,0,1000000)) return null;
+      splitPay = {holidayClockMinutes:row.holidayClockMinutes,ordinaryRate:Number(row.ordinaryRate)};
+    }
     let payment = null;
     if (row.payment != null) {
       if (row.status !== 'finished' || !dateOK(row.payment.date) || row.payment.date < row.date ||
@@ -54,19 +63,45 @@ const MitoCalendar = (() => {
       id: String(row.id), workplaceId: String(row.workplaceId), place: String(row.place).trim(),
       date: row.date, start: row.start, end: row.end, breakMinutes: unpaid,
       paidMinutesOverride: override, rate: Number(row.rate), taxPercent: Number(row.taxPercent), status: row.status, payment,
-      ...shiftRates.metadata(row)
+      ...shiftRates.metadata(row), ...splitPay
     };
   }
 
   function estimate(shift) {
-    const gross = Math.round(paidMinutes(shift) * cents(shift.rate) / 60);
+    let hourlyCents = cents(shift.rate);
+    if (shift.holidayClockMinutes) {
+      // Break times are not recorded. Allocate the paid minutes in proportion to clock time.
+      const fraction = shift.holidayClockMinutes/clockMinutes(shift);
+      hourlyCents = fraction*hourlyCents + (1-fraction)*cents(shift.ordinaryRate);
+    }
+    const gross = Math.round(paidMinutes(shift) * hourlyCents / 60);
     return {gross, net: gross - Math.round(gross * shift.taxPercent / 100)};
+  }
+
+  // Catch shifts booked before holiday detection, or before the first holiday
+  // rate was saved. Never reprice a manual choice or completed work.
+  function refreshHolidayEstimate(data,shift) {
+    if (shift.holidayOverride !== undefined || (shift.rateSource && shift.rateSource !== 'automatic')) return;
+    const coverage = saHolidays.coverage(shift.date,shift.start,shift.end);
+    if (!coverage.minutes) return;
+    const job = data.workplaces?.find(j => j.id === shift.workplaceId);
+    if (!job || ((shift.publicHoliday || !shift.rateSource) && shift.rate && shift.rate !== job.rate)) return;
+    const match = shiftRates.suggest(job,data.shifts,{...shift,publicHoliday:true});
+    if (match.source !== 'remembered') return;
+    if (coverage.minutes < coverage.total) {
+      shift.ordinaryRate ??= shift.rate || job.rate;
+      shift.holidayClockMinutes = coverage.minutes;
+    }
+    shift.rate = match.rate;
+    shift.publicHoliday = true;
+    shift.rateSource = 'automatic';
   }
 
   function reconcile(data) {
     const work = (data.work || []).filter(row => !row.shiftId && !String(row.id).startsWith('mito-shift-work-'));
     const income = (data.income || []).filter(row => !row.shiftId && !String(row.id).startsWith('mito-shift-pay-'));
     for (const shift of data.shifts || []) {
+      if (shift.status === 'scheduled') refreshHolidayEstimate(data,shift);
       if (shift.status !== 'finished' || !normalizeShift(shift)) continue;
       work.push({id: 'mito-shift-work-' + shift.id, shiftId: shift.id, place: shift.place,
         date: shift.date, hours: paidMinutes(shift) / 60});
@@ -101,8 +136,8 @@ const MitoCalendar = (() => {
   let root;
   let dialog;
   let returnFocus;
+  let returnAgenda;
   let focusTarget;
-  const pad = n => String(n).padStart(2, '0');
   const findShift = id => state.shifts.find(s => s.id === id);
   const findJob = id => state.workplaces.find(j => j.id === id);
   const monthName = ym => new Date(ym + '-01T12:00:00').toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
@@ -125,7 +160,9 @@ const MitoCalendar = (() => {
     root = document.getElementById('calendarPanel');
     if (!root || root.dataset.calendarReady) return;
     root.dataset.calendarReady = 'true';
+    let lastTap;
     root.addEventListener('keydown', event => {
+      lastTap=null;
       const keyDays = {ArrowRight:1,ArrowLeft:-1,ArrowDown:7,ArrowUp:-7};
       const button = event.target.closest('[data-cal="day"]');
       if (!button || !Object.hasOwn(keyDays,event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -139,13 +176,19 @@ const MitoCalendar = (() => {
       const button = event.target.closest('[data-cal]');
       if (!button) return;
       const {cal, key} = button.dataset;
+      if (cal!=='day') lastTap=null;
       if (cal === 'jobs') showJobs();
       if (cal === 'add') shiftForm();
       if (cal === 'shift') openShift(key);
       if (cal === 'day') {
         selectedDate = key;
+        month = key.slice(0,7);
         view = 'day';
+        const now=performance.now();
+        const doubleTap=event.detail>0 && lastTap?.day===key && now-lastTap.time<450;
+        lastTap=event.detail>0 && !doubleTap ? {day:key,time:now} : null;
         updateView('[data-cal="day"][data-key="' + key + '"]');
+        if (doubleTap) shiftForm();
       }
       if (['selected','month','all','unpaid','confirm'].includes(cal)) {
         view = cal === 'selected' ? 'day' : cal;
@@ -190,18 +233,16 @@ const MitoCalendar = (() => {
   }
 
   function monthGrid(shiftsByDate) {
-    const first = new Date(month + '-01T12:00:00');
-    const offset = (first.getDay() + 6) % 7;
-    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
     const labels = ['M','T','W','T','F','S','S'].map(d => `<span class="cal-weekday" aria-hidden="true">${d}</span>`).join('');
-    let html = labels + '<span aria-hidden="true"></span>'.repeat(offset);
-    for (let d = 1; d <= days; d++) {
-      const day = month + '-' + pad(d);
+    let html = labels;
+    for (const day of MitoShiftDates.monthDays(month)) {
+      if (!day) { html+='<span></span>'; continue; }
       const count = shiftsOnDay(shiftsByDate,day).length;
-      html += `<button type="button" class="cal-day" data-cal="day" data-key="${day}" aria-label="${attr(fullDate(day))}, ${count} ${count === 1 ? 'shift' : 'shifts'}"
-        ${day === todayISO() ? 'aria-current="date"' : ''} tabindex="${day === selectedDate ? '0' : '-1'}" aria-pressed="${view === 'day' && day === selectedDate}"><span>${d}</span>${count ? `<small class="cal-count" aria-hidden="true">${count}</small>` : ''}</button>`;
+      html += `<button type="button" class="cal-day${day.startsWith(month)?'':' cal-adjacent'}" data-sweep-day="${day}" data-cal="day" data-key="${day}" aria-label="${attr(fullDate(day))}, ${count} ${count === 1 ? 'shift' : 'shifts'}"
+        ${day === todayISO() ? 'aria-current="date"' : ''} tabindex="${day === selectedDate ? '0' : '-1'}" aria-pressed="${view === 'day' && day === selectedDate}"><span>${Number(day.slice(-2))}</span>${count ? `<small class="cal-count" aria-hidden="true">${count}</small>` : ''}</button>`;
     }
-    return `<div class="cal-grid" role="group" aria-label="Choose a date to see its shifts. Use arrow keys to move between dates.">${html}</div>`;
+    return `<div class="cal-grid" role="group" aria-label="Choose a date to see its shifts. Use arrow keys to move between dates.">${html}</div>
+      <p class="cal-meta cal-gesture-hint">Double-tap a date to add a shift. Hold and drag across dates to add several.</p>`;
   }
 
   function shiftRow(shift, showStartDate = true) {
@@ -218,6 +259,22 @@ const MitoCalendar = (() => {
         <div class="cal-list">${shifts.map(shift => shiftRow(shift,false)).join('')}</div>
       </section>`).join('');
     return `<div class="cal-timeline" role="region" aria-label="Shifts in chronological order" tabindex="0">${groups}</div>`;
+  }
+
+  const agendaMarkup = new WeakMap();
+  function renderAgenda(host) {
+    const next = timeline(groupByStartDate(state.shifts));
+    if (agendaMarkup.get(host) === next) return;
+    const offset = host.querySelector('.cal-timeline')?.scrollTop || 0;
+    const active = host.contains(document.activeElement) ? document.activeElement : null;
+    host.innerHTML = next;
+    const list = host.querySelector('.cal-timeline');
+    if (list) list.scrollTop = offset;
+    if (active) {
+      const row = Array.from(host.querySelectorAll('[data-key]')).find(button=>button.dataset.key===active.dataset.key);
+      (row || list || host).focus({preventScroll:true});
+    }
+    agendaMarkup.set(host,next);
   }
 
   function summary(items) {
@@ -300,36 +357,21 @@ const MitoCalendar = (() => {
       const mode = button.dataset.cal === 'selected' ? 'day' : button.dataset.cal;
       button.setAttribute('aria-pressed', String(view === mode || (mode === 'day' && view === 'month')));
     }
+    const grid=root.querySelector('.cal-grid');
+    if (grid) MitoShiftDates.enableSweep(grid,days=>addShift(days[0],days));
     const list = root.querySelector('.cal-timeline');
     if (list) list.scrollTop = timelineScroll;
   }
 
   function showDialog(title, html, setup) {
     if (!dialog) {
-      dialog = document.createElement('dialog');
-      dialog.className = 'cal-dialog';
-      dialog.setAttribute('aria-labelledby','cal-title');
-      document.body.append(dialog);
-      let backdropStart;
-      function onBackdrop(event) {
-        if (event.target !== dialog) return false;
-        const bounds = dialog.getBoundingClientRect();
-        return event.clientX < bounds.left || event.clientX >= bounds.right ||
-          event.clientY < bounds.top || event.clientY >= bounds.bottom;
-      }
-      dialog.addEventListener('pointerdown', event => {
-        backdropStart = event.button === 0 && event.isPrimary && onBackdrop(event)
-          ? {x:event.clientX, y:event.clientY} : null;
-      });
-      dialog.addEventListener('pointercancel', () => { backdropStart = null; });
-      dialog.addEventListener('click', event => {
-        const start = backdropStart;
-        backdropStart = null;
-        if (start && onBackdrop(event) && Math.hypot(event.clientX-start.x,event.clientY-start.y) <= 10) dialog.close();
-      });
+      dialog = MitoDialogs.layer('cal-dialog','cal-title');
       dialog.addEventListener('close', () => {
-        backdropStart = null;
         let target = focusTarget?.isConnected ? focusTarget : returnFocus;
+        if (!target?.isConnected && returnAgenda?.isConnected) {
+          target = Array.from(returnAgenda.querySelectorAll('.cal-shift[data-key]')).find(b=>b.dataset.key===returnFocus?.dataset.key)
+            || returnAgenda.querySelector('[role="region"]') || returnAgenda;
+        }
         if (!target?.isConnected && returnFocus?.dataset.upcoming) {
           target = Array.from(document.querySelectorAll('#upcomingList [data-upcoming]')).find(b=>b.dataset.upcoming===returnFocus.dataset.upcoming) || document.getElementById('dashboardAddShift');
         }
@@ -338,8 +380,11 @@ const MitoCalendar = (() => {
         focusTarget = null;
       });
     }
-    if (!dialog.open) returnFocus = document.activeElement;
-    dialog.innerHTML = `<div class="cal-dialog-head"><h2 id="cal-title" tabindex="-1">${esc(title)}</h2><button class="miniBtn" type="button" data-close>Close</button></div>${html}<p class="cal-error" role="alert"></p>`;
+    if (!dialog.open) {
+      returnFocus = document.activeElement;
+      returnAgenda = returnFocus?.closest('[data-shift-agenda]');
+    }
+    dialog.querySelector('.mito-sheet').innerHTML = `<div class="cal-dialog-head"><h2 id="cal-title" tabindex="-1">${esc(title)}</h2><button class="miniBtn" type="button" data-close>Close</button></div>${html}<p class="cal-error" role="alert"></p>`;
     dialog.querySelector('[data-close]').onclick = () => dialog.close();
     setup?.(dialog);
     if (!dialog.open) dialog.showModal();
@@ -352,7 +397,7 @@ const MitoCalendar = (() => {
 
   function commit() {
     reconcile(state);
-    afterChange(false);
+    return afterChange(false);
   }
 
   function showJobs() {
@@ -376,7 +421,8 @@ const MitoCalendar = (() => {
           event.preventDefault();
           if (job && JSON.stringify(findJob(job.id)) !== snapshot) return error('This workplace changed. Reopen it to edit the latest rates.');
           const fields = new FormData(event.target);
-          const record = normalizeWorkplace({id:job?.id || uid(), name:fields.get('name'), rate:fields.get('rate') || 0, taxPercent:fields.get('tax') || 0});
+          const record = normalizeWorkplace({id:job?.id || uid(), name:fields.get('name'), rate:fields.get('rate') || 0,
+            taxPercent:fields.get('tax') || 0, savedRates:job?.savedRates});
           if (!record) return error('Enter a workplace name and valid rates.');
           if (state.workplaces.some(j => j.id !== record.id && j.name.toLocaleLowerCase() === record.name.toLocaleLowerCase())) return error('A workplace with that name already exists.');
           if (job) state.workplaces = state.workplaces.map(j => j.id === job.id ? record : j);
@@ -387,12 +433,13 @@ const MitoCalendar = (() => {
       });
   }
 
-  function addShift(date = todayISO()) {
+  function addShift(date = todayISO(), days = []) {
     selectedDate = dateOK(date) ? date : todayISO();
     month = selectedDate.slice(0,7);
     view = 'day';
     render();
-    shiftForm();
+    root.querySelector('[data-cal="day"][data-key="'+selectedDate+'"]')?.focus({preventScroll:true});
+    shiftForm(null,null,null,days);
   }
 
   function recentPatterns(shifts, workplaces, day) {
@@ -413,7 +460,55 @@ const MitoCalendar = (() => {
     return patterns;
   }
 
-  function shiftForm(shift, suggestedJob, sourceShift) {
+  function usualContext(jobId) {
+    const history = state.shifts.filter(s=>s.workplaceId===jobId && (s.status!=='cancelled' || s.rateSource==='manual'));
+    const saved = findJob(jobId)?.savedRates || [];
+    const contexts = history.concat(saved);
+    return contexts.length && contexts.every(s=>s.rateContext==='casual') ? 'casual' : 'standard';
+  }
+
+  function automaticHoliday(job,date,start,end) {
+    const official = saHolidays.coverage(date,start,end);
+    if (official.minutes) return true;
+    const day = saHolidays.onDate(date);
+    if (day) return !official.total && day.from===0;
+    return !!job && !!date && state.shifts.some(s=>s.workplaceId===job.id && s.date===date && s.publicHoliday &&
+      s.status!=='cancelled' && (s.holidayOverride===true || !saHolidays.coverage(s.date,s.start,s.end).minutes));
+  }
+
+  function shiftPay(job,criteria,manual) {
+    const pay = manual || {...shiftRates.suggest(job,state.shifts,criteria),rateSource:'automatic'};
+    const {date,start,end,publicHoliday,rateContext} = criteria;
+    const coverage = publicHoliday && saHolidays.coverage(date,start,end);
+    if (coverage && coverage.minutes>0 && coverage.minutes<coverage.total) {
+      pay.holidayClockMinutes=coverage.minutes;
+      pay.ordinaryRate=shiftRates.suggest(job,state.shifts,{...criteria,publicHoliday:false}).rate;
+    }
+    return {...pay,rateContext,publicHoliday};
+  }
+
+  function scheduleQuickShift(entry) {
+    const {place,date,start,end,breakMinutes}=entry;
+    const job=state.workplaces.find(j=>j.name.toLocaleLowerCase()===place.toLocaleLowerCase());
+    const duplicate=job && state.shifts.find(s=>s.workplaceId===job.id && s.status!=='cancelled' &&
+      s.date===date && s.start===start && s.end===end);
+    const unsaved = {error:'Could not save on this device. Keep Mito open and download a backup in Settings.'};
+    if (duplicate) return commit() ? {shift:duplicate,duplicate:true} : unsaved;
+    const destination=job || {id:uid(),name:place,rate:0,taxPercent:0};
+    const criteria={date,start,end,rateContext:usualContext(destination.id),
+      publicHoliday:automaticHoliday(destination,date,start,end)};
+    const shift=normalizeShift({id:uid(),workplaceId:destination.id,place:destination.name,date,start,end,
+      breakMinutes,status:'scheduled',taxPercent:destination.taxPercent,...shiftPay(destination,criteria)});
+    if (!shift) return {error:'Check the workplace, date, times and break.'};
+    if (!job) state.workplaces.push(destination);
+    state.shifts.push(shift);
+    selectedDate=date;
+    month=date.slice(0,7);
+    view='day';
+    return commit() ? {shift} : unsaved;
+  }
+
+  function shiftForm(shift, suggestedJob, sourceShift, initialDates = []) {
     const snapshot = JSON.stringify(shift);
     if (sourceShift) suggestedJob = findJob(sourceShift.workplaceId);
     if (!shift && !suggestedJob && state.workplaces.length === 1) suggestedJob = state.workplaces[0];
@@ -435,6 +530,7 @@ const MitoCalendar = (() => {
         <label>Unpaid break (minutes)<input class="input" type="number" min="0" max="1439" step="1" name="unpaid" value="${base.breakMinutes}"></label>
         <label>Rate type<select name="rateContext" class="input"><option value="standard">Standard</option><option value="casual">Casual</option></select></label>
         <label class="cal-check" data-single-holiday><input type="checkbox" name="publicHoliday">Public holiday</label>
+        <p class="cal-meta" data-holiday-note></p>
         <fieldset class="cal-holidays" hidden><legend>Public holidays</legend><div></div></fieldset>
         <div class="cal-fields"><label><span data-rate-label>Hourly rate ($)</span><input class="input" type="number" min="0" max="1000000" step="0.01" name="rate" value="${base.rate || ''}"></label>
         <label>Estimated tax (%)<input class="input" type="number" min="0" max="100" step="0.01" name="tax" value="${base.taxPercent || ''}"></label></div>
@@ -462,32 +558,34 @@ const MitoCalendar = (() => {
       let manualRate = false, preferSuggestion = false;
       let previousJob = chosenJob()?.id;
       const holidayChoices = new Map();
-      const dates = MitoShiftDates.mount(form,todayISO(),datesChanged);
+      const dates = MitoShiftDates.mount(form,todayISO(),datesChanged,initialDates);
       const holidays = form.querySelector('.cal-holidays');
       const pay = form.querySelector('.cal-estimate');
       const preview = form.querySelector('.cal-preview');
       const primarySave = form.querySelector('.cal-save .sheetBtn');
       const another = form.querySelector('[name=another]');
-      function usualContext(jobId) {
-        const history = state.shifts.filter(s=>s.workplaceId===jobId && (s.status!=='cancelled' || s.rateSource==='manual'));
-        return history.length && history.every(s=>s.rateContext==='casual') ? 'casual' : 'standard';
-      }
       f.rateContext.value = (shift || sourceShift) ? (shift || sourceShift).rateContext || 'standard' : usualContext(previousJob);
+      function sameTimes(date) {
+        return shift && date===shift.date && chosenJob()?.id===shift.workplaceId &&
+          f.start.value===shift.start && f.end.value===shift.end;
+      }
       function isHoliday(date) {
         if (holidayChoices.has(date)) return holidayChoices.get(date);
-        if (shift && date === shift.date && chosenJob()?.id===shift.workplaceId) return !!shift.publicHoliday;
-        return !!date && state.shifts.some(s=>s.workplaceId===chosenJob()?.id && s.date===date && s.publicHoliday && s.status!=='cancelled');
+        if (sameTimes(date) && (typeof shift.holidayOverride==='boolean' || shift.status==='finished' || shift.publicHoliday)) return !!shift.publicHoliday;
+        return automaticHoliday(chosenJob(),date,f.start.value,f.end.value);
       }
       function payFor(date) {
         const job=chosenJob();
         const rateContext=f.rateContext.value, publicHoliday=isHoliday(date);
-        if (manualRate) return {rate:Number(f.rate.value),rateSource:f.rememberRate.checked ? 'manual' : 'once',rateContext,publicHoliday};
-        if (!preferSuggestion && shift && date===shift.date && job?.id===shift.workplaceId && f.start.value===shift.start &&
-            f.end.value===shift.end && rateContext===(shift.rateContext || 'standard') && publicHoliday===!!shift.publicHoliday) {
-          return {rate:shift.rate,rateSource:shift.rateSource,rateSetAt:shift.rateSetAt,rateContext,publicHoliday};
+        const holidayOverride=holidayChoices.has(date) ? holidayChoices.get(date) : sameTimes(date) ? shift.holidayOverride : undefined;
+        if (!manualRate && !preferSuggestion && sameTimes(date) &&
+            rateContext===(shift.rateContext || 'standard') && publicHoliday===!!shift.publicHoliday) {
+          return {rate:shift.rate,rateSource:shift.rateSource,rateSetAt:shift.rateSetAt,rateContext,publicHoliday,
+            holidayOverride,ordinaryRate:shift.ordinaryRate,holidayClockMinutes:shift.holidayClockMinutes};
         }
-        const suggestion = job ? MitoShiftRates.suggest(job,state.shifts,{id:shift?.id,date,start:f.start.value,end:f.end.value,rateContext,publicHoliday}) : {rate:0,source:'workplace'};
-        return {rate:suggestion.rate,source:suggestion.source,rateSource:'automatic',rateContext,publicHoliday};
+        const criteria = {id:shift?.id,date,start:f.start.value,end:f.end.value,rateContext,publicHoliday};
+        const manual = manualRate ? {rate:Number(f.rate.value),rateSource:f.rememberRate.checked ? 'manual' : 'once'} : null;
+        return {...shiftPay(job,criteria,manual),holidayOverride};
       }
       function draft(date, stamp) {
         const job = chosenJob();
@@ -513,8 +611,15 @@ const MitoCalendar = (() => {
         form.querySelector('[data-single-holiday]').hidden=multi;
         holidays.hidden=!multi || !days.length;
         if (multi) {
-          holidays.querySelector('div').innerHTML=days.map(day=>`<label class="cal-check"><input type="checkbox" data-holiday-date="${day}" ${isHoliday(day)?'checked':''}>${esc(fullDate(day))}</label>`).join('');
+          holidays.querySelector('div').innerHTML=days.map(day=>{
+            const names=saHolidays.coverage(day,f.start.value,f.end.value).names.join(' / ');
+            return `<label class="cal-check"><input type="checkbox" data-holiday-date="${day}" ${isHoliday(day)?'checked':''}>${esc(fullDate(day)+(names ? ' · '+names : ''))}</label>`;
+          }).join('');
         } else f.publicHoliday.checked=isHoliday(days[0]);
+        const holiday=saHolidays.onDate(days[0]);
+        form.querySelector('[data-holiday-note]').textContent=multi ? 'South Australian holidays are selected automatically for each shift.' :
+          holiday ? holiday.name+(holiday.from ? ' · 7 pm to midnight.' : ' · Statewide public holiday.') :
+          'South Australian holidays are selected automatically.';
       }
       function destinationDates() {
         const selected = dates.chosen();
@@ -533,9 +638,10 @@ const MitoCalendar = (() => {
         const rate=payFor(first);
         if (!manualRate) f.rate.value=rate.rate || '';
         form.querySelector('[data-manual-rate]').hidden=!manualRate;
-        form.querySelector('[data-rate-label]').textContent=multi ? (manualRate ? 'Rate for all selected dates ($/h)' : 'First selected date ($/h)') : 'Hourly rate ($)';
+        form.querySelector('[data-rate-label]').textContent=multi ? (manualRate ? 'Rate for all selected dates ($/h)' : 'First selected date ($/h)') : rate.holidayClockMinutes ? 'Holiday hourly rate ($)' : 'Hourly rate ($)';
         let note = manualRate ? 'Entered rate' : rate.source==='remembered' ? 'Remembered rate' : rate.source==='workplace' ? 'Workplace default' : 'Saved shift rate';
         if (!manualRate && rate.source==='workplace' && !rate.rate) note='No matching rate yet';
+        if (!manualRate && rate.publicHoliday && rate.source==='workplace') note='No matching holiday rate saved. Using the workplace default.';
         if (multi) note += manualRate ? ' · Applies to every selected date.' : ' · Each date uses its own suggested rate.';
         form.querySelector('[data-rate-note]').textContent=note;
         primarySave.textContent=multi ? 'Save '+days.length+' shifts' : 'Save shift';
@@ -555,8 +661,18 @@ const MitoCalendar = (() => {
         preview.textContent=(s.end<s.start ? 'Finishes the next day. ' : '')+duration(paidMinutes(s))+(multi ? ' paid per shift' : ' paid')+
           (s.breakMinutes ? ' · '+s.breakMinutes+'m unpaid break' : '');
         if (multi && records.some(row=>row.rate!==s.rate)) preview.textContent+=' · Rates vary by date. See break and pay options.';
-        if (multi) pay.textContent=records.map(row=>dayName(row.date)+' · '+money(row.rate)+'/h · '+money(estimate(row).gross/100)+' pre-tax').join('\n');
-        else if (s.rate) pay.textContent=money(estimate(s).gross/100)+' pre-tax · '+money(estimate(s).net/100)+' estimated after tax';
+        if (!multi && s.publicHoliday) {
+          const names=saHolidays.coverage(s.date,s.start,s.end).names.join(' / ');
+          preview.textContent+=' · '+(names || 'Public holiday');
+        }
+        const payLine = row => row.holidayClockMinutes ?
+          duration(row.holidayClockMinutes)+' holiday time at '+money(row.rate)+'/h · other time at '+money(row.ordinaryRate)+'/h' : money(row.rate)+'/h';
+        if (multi) pay.textContent=records.map(row=>dayName(row.date)+' · '+payLine(row)+' · '+money(estimate(row).gross/100)+' pre-tax').join('\n');
+        else if (s.rate || s.ordinaryRate) pay.textContent=(s.holidayClockMinutes ? payLine(s)+'\n' : '')+
+          money(estimate(s).gross/100)+' pre-tax · '+money(estimate(s).net/100)+' estimated after tax';
+        if (records.some(row=>row.holidayClockMinutes && (row.breakMinutes || row.paidMinutesOverride))) {
+          pay.textContent+='\nPaid minutes are split proportionally between ordinary and holiday time.';
+        }
       }
       function datesChanged() {
         paintHolidays();
@@ -601,6 +717,7 @@ const MitoCalendar = (() => {
         if (input===f.rate) manualRate=true;
         if (input===f.publicHoliday && f.date.value) holidayChoices.set(f.date.value,input.checked);
         if (input.dataset.holidayDate) holidayChoices.set(input.dataset.holidayDate,input.checked);
+        if (input===f.start || input===f.end) paintHolidays();
         if (input===f.date) datesChanged();
         else updatePreview();
       };
@@ -666,7 +783,9 @@ const MitoCalendar = (() => {
       buttons.unshift(actionButton('pay',shift.payment ? 'Edit deposit' : 'Confirm pay received','',true));
       if (shift.payment) buttons.push(actionButton('undo-pay','Undo payment'));
       else buttons.push(actionButton('reopen','Reopen shift'), actionButton('cancel','Cancel shift'));
-    } else buttons.push(actionButton('reopen','Restore shift','',true));
+    } else {
+      buttons.push(actionButton('reopen','Restore shift','',true),actionButton('remove','Remove cancelled shift'));
+    }
     buttons.push(actionButton('copy','Copy to other dates'));
     const rows = [
       ['Status',payroll(shift)],['Shift date',dayName(shift.date) + ' ' + shift.date.slice(0,4)],
@@ -678,16 +797,29 @@ const MitoCalendar = (() => {
     showDialog(shift.place, `${feedback}<dl class="cal-detail">${rows.map(([k,v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       <details class="cal-options"><summary>Pay estimate</summary><dl class="cal-detail">
         ${shift.rateContext==='casual' ? '<div><dt>Rate type</dt><dd>Casual</dd></div>' : ''}${shift.publicHoliday ? '<div><dt>Day type</dt><dd>Public holiday</dd></div>' : ''}
-        <div><dt>Hourly rate</dt><dd>${money(shift.rate)}</dd></div>
+        <div><dt>${shift.holidayClockMinutes ? 'Holiday hourly rate' : 'Hourly rate'}</dt><dd>${money(shift.rate)}</dd></div>
+        ${shift.holidayClockMinutes ? `<div><dt>Holiday clock time</dt><dd>${duration(shift.holidayClockMinutes)}</dd></div><div><dt>Ordinary hourly rate</dt><dd>${money(shift.ordinaryRate)}</dd></div>` : ''}
         <div><dt>Estimated pre-tax</dt><dd>${money(expected.gross/100)}</dd></div>
         <div><dt>Estimated after tax (${shift.taxPercent}%)</dt><dd>${money(expected.net/100)}</dd></div>
       </dl></details>
       <div class="cal-actions">${buttons.join('')}</div>`, d => {
-      for (const button of d.querySelectorAll('[data-cal]')) button.onclick = () => {
+      for (const button of d.querySelectorAll('[data-cal]')) button.onclick = async () => {
         const current = findShift(id);
         if (!current) return error('This shift was removed on another device.');
         if (JSON.stringify(current) !== snapshot) return openShift(id);
         const action = button.dataset.cal;
+        if (action === 'remove' && current.status === 'cancelled') {
+          const description = current.place+' · '+fullDate(current.date)+' · '+current.start+'–'+current.end;
+          if (!await MitoDialogs.ask('Remove cancelled shift?',description,'Remove shift','Keep shift')) return;
+          const latest = findShift(id);
+          if (!latest || JSON.stringify(latest) !== snapshot) return error('This shift changed. Reopen it to see its current status.');
+          state.workplaces = state.workplaces.map(job=>job.id===latest.workplaceId ? shiftRates.rememberRemoved(job,latest) : job);
+          state.shifts = state.shifts.filter(row=>row.id!==id);
+          commit();
+          if (!root.classList.contains('hidden')) focusTarget = root.querySelector('#cal-agenda-heading');
+          dialog.close();
+          return;
+        }
         if (action === 'edit') return shiftForm(shift);
         if (action === 'copy') return shiftForm(null, null, shift);
         if (action === 'pay') return paymentForm(shift);
@@ -749,7 +881,7 @@ const MitoCalendar = (() => {
     });
   }
 
-  return {render, addShift, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
+  return {render, renderAgenda, addShift, scheduleQuickShift, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = MitoCalendar;

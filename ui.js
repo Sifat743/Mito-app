@@ -1,5 +1,100 @@
 'use strict';
 
+const MitoDialogs = (() => {
+  // Use a real element to receive taps. Native dialog backdrops are pseudo-elements
+  // and mobile browsers can retarget their click coordinates to the dialog.
+  function addBackdrop(layer, dismiss) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mito-backdrop';
+    button.tabIndex = -1;
+    button.setAttribute('aria-label','Dismiss dialog');
+    layer.prepend(button);
+    let start;
+    button.addEventListener('pointerdown', event => {
+      start = {x:event.clientX,y:event.clientY};
+    });
+    button.addEventListener('pointercancel', () => { start = null; });
+    button.addEventListener('click', event => {
+      const moved = start && Math.hypot(start.x-event.clientX,start.y-event.clientY) > 12;
+      start = null;
+      if (!moved) dismiss();
+    });
+    // Complete taps on touchend as well: a browser dismissing its keyboard can
+    // suppress the subsequent click. Consume that click before exposing the page.
+    button.addEventListener('touchstart', event => {
+      const touch = event.touches[0];
+      start = event.touches.length===1 ? {x:touch.clientX,y:touch.clientY} : null;
+    }, {passive:true});
+    button.addEventListener('touchend', event => {
+      const touch = event.changedTouches[0];
+      if (!start || event.touches.length || Math.hypot(start.x-touch.clientX,start.y-touch.clientY)>12) return;
+      if (document.elementFromPoint(touch.clientX,touch.clientY)!==button) return;
+      event.preventDefault();
+      start = null;
+      dismiss();
+    }, {passive:false});
+    button.addEventListener('touchcancel', () => { start = null; });
+  }
+
+  function layer(className, labelId) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'mito-layer '+className;
+    dialog.setAttribute('aria-labelledby',labelId);
+    const panel = document.createElement('section');
+    panel.className = 'mito-sheet';
+    dialog.append(panel);
+    addBackdrop(dialog, () => dialog.close());
+    document.body.append(dialog);
+    return dialog;
+  }
+
+  function ask(title, message, actionLabel, cancelLabel='Cancel') {
+    const previous = document.activeElement;
+    const dialog = layer('mito-confirm','mito-confirm-title');
+    const panel = dialog.querySelector('.mito-sheet');
+    panel.innerHTML = '<h2 id="mito-confirm-title"></h2><p id="mito-confirm-message"></p><div class="cal-actions"><button type="button" class="miniBtn" data-keep></button><button type="button" class="sheetBtn" data-accept></button></div>';
+    panel.querySelector('h2').textContent=title;
+    panel.querySelector('p').textContent=message;
+    dialog.setAttribute('aria-describedby','mito-confirm-message');
+    const keep = panel.querySelector('[data-keep]');
+    keep.textContent=cancelLabel;
+    keep.onclick=()=>dialog.close();
+    const accept = panel.querySelector('[data-accept]');
+    accept.textContent=actionLabel;
+    accept.onclick=()=>dialog.close('accepted');
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (previous?.isConnected) previous.focus({preventScroll:true});
+        resolve(dialog.returnValue==='accepted');
+      },{once:true});
+      dialog.showModal();
+      keep.focus();
+    });
+  }
+
+  function notify(message, persistent=false) {
+    document.querySelector('.mito-notice')?.remove();
+    const notice = document.createElement('div');
+    notice.className='mito-notice';
+    const text=document.createElement('span');
+    text.setAttribute('role',persistent ? 'alert' : 'status');
+    const dismiss=document.createElement('button');
+    dismiss.type='button';
+    dismiss.className='miniBtn';
+    dismiss.textContent='Dismiss';
+    dismiss.onclick=()=>notice.remove();
+    notice.append(text,dismiss);
+    const host=document.querySelector('dialog[open] .mito-sheet') || document.querySelector('.sheetBg.show .sheet') || document.body;
+    host.append(notice);
+    text.textContent=message;
+    if (!persistent) setTimeout(()=>notice.remove(),6000);
+  }
+
+  return {addBackdrop,layer,ask,notify};
+})();
+
 function refreshSettings() {
   applyTheme();
   for (const key of ['fortnightStart','hourLimit','expenseThreshold','incomeThreshold','singleExpenseThreshold']) {
@@ -63,7 +158,7 @@ function openEntryEditor(type, id) {
       const current = state[type].find(entry => String(entry.id) === String(id));
       if (!current || JSON.stringify(current) !== originalRow) {
         closeEdit();
-        alert('This entry changed on another device. Open it again to edit the latest version.');
+        MitoDialogs.notify('This entry changed on another device. Open it again to edit the latest version.',true);
         return;
       }
       Object.assign(current, row);
@@ -100,6 +195,7 @@ function setupInterface() {
     sheet.setAttribute('aria-modal','true');
     sheet.setAttribute('aria-labelledby',title.id);
     sheet.querySelector('.sheetHead button').setAttribute('aria-label','Close dialog');
+    MitoDialogs.addBackdrop(overlay, () => sheet.querySelector('.sheetHead button').click());
     let previousFocus;
     new MutationObserver(() => {
       const open = overlay.classList.contains('show');

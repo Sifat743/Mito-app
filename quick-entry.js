@@ -69,19 +69,95 @@ const MitoQuickEntry = (() => {
 
   const commands = new Map([
     ...['i','income','salary','pay','earned','wage'].map(word => [word,'income']),
-    ...['h','work','worked','hours','shift'].map(word => [word,'work'])
+    ...['h','work','worked','hours'].map(word => [word,'work']),
+    ['s','shift'], ['shift','shift']
   ]);
 
-  function parse(raw, history = [], categories = [], defaultType = 'expense') {
+  const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  const twoDigits = value => String(value).padStart(2,'0');
+
+  function shiftDate(text, today) {
+    const ledger = typeof module !== 'undefined' && module.exports ? require('./ledger') : MitoLedger;
+    const iso = text.match(/\s+(?:on\s+)?(\d{4}-\d{2}-\d{2})$/i);
+    if (iso) return {date:iso[1], index:iso.index, valid:!iso[1].startsWith('0000') && ledger.validDate(iso[1])};
+    // A preceding number can be the break, so require punctuation for numeric dates.
+    const match = text.match(/\s+(?:on\s+)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?$/i) ||
+      text.match(/\s+(?:on\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+(?:of\s+)?|[./-])?([a-z]+)(?:[\s./-]?(\d{4}|\d{2}))?$/i);
+    if (!match) return null;
+    const monthText = match[2].toLowerCase();
+    let month = Number(monthText);
+    if (Number.isNaN(month)) {
+      month = monthNames.findIndex(name => name === monthText || name.slice(0,3) === monthText ||
+        (name === 'september' && monthText === 'sept')) + 1;
+    }
+    let year = match[3] || today?.slice(0,4) || String(new Date().getFullYear());
+    if (year.length === 2) year = '20' + year;
+    const date = [year,twoDigits(month),twoDigits(match[1])].join('-');
+    return {date,index:match.index,valid:year !== '0000' && ledger.validDate(date)};
+  }
+
+  function clockMinutes(token) {
+    const time = token.match(/^(\d{1,2})(?:[:.]?(\d{2}))?([ap]m)?$/i);
+    if (!time) return null;
+    let hour = Number(time[1]);
+    const minutes = Number(time[2] || 0);
+    const period = time[3]?.toLowerCase();
+    if (hour > 23 || minutes > 59 || (period && hour === 0) || (period === 'am' && hour > 12)) return null;
+    // A redundant pm in a 24-hour entry such as 1430pm is harmless.
+    if (period === 'pm' && hour < 12) hour += 12;
+    if (period === 'am' && hour === 12) hour = 0;
+    return hour * 60 + minutes;
+  }
+
+  function clockText(minutes) {
+    return twoDigits(Math.floor(minutes / 60)) + ':' + twoDigits(minutes % 60);
+  }
+
+  function parseShift(input, today) {
+    const error = message => ({type:'shift', error:message});
+    const text = input.replace(/[,;]+/g,' ').replace(/\s+/g,' ').trim().replace(/\.$/,'');
+    const day = shiftDate(text,today);
+    if (!day) return error('Enter a workplace, times and date, e.g. S LMH 6–2:30 14 Aug.');
+    if (!day.valid) return error('Check the shift date. Use day/month/year or a date like 14 Aug.');
+    const body = text.slice(0,day.index)
+      .replace(/(\d)\s*([ap])\.?m\.?(?=\s|[-–—]|$)/gi,'$1$2m')
+      .replace(/\bno break$/i,'0');
+    // Match from the end so spaces, apostrophes and hyphens in a workplace survive.
+    const times = body.match(/\s+(?:from\s+)?(\d{1,4}(?:[:.]\d{2})?(?:am|pm)?)(?:\s*(?:to|[-–—])\s*|\s+)(\d{1,4}(?:[:.]\d{2})?(?:am|pm)?)(?:\s+(?:break\s+)?(\d{1,4})(?:\s*m(?:in(?:ute)?s?)?)?(?:\s+break)?)?$/i);
+    if (!times) return error('Enter the workplace, start, finish and optional break in minutes.');
+    const place = body.slice(0,times.index).trim();
+    if (!place || place.length > 100 || /(?:^|\s)(?:from|to|[-–—])$/i.test(place)) return error('Enter a workplace name up to 100 characters.');
+    const start = clockMinutes(times[1]);
+    let end = clockMinutes(times[2]);
+    if (start === null || end === null) return error('Check the shift times, e.g. 6am to 2:30pm.');
+    // An unqualified finish uses the next matching time after the start.
+    if (!/[ap]m$/i.test(times[2]) && end < start) {
+      if (end >= 60 && end < 720 && end + 720 > start) end += 720;
+      else if (end >= 720 && end < 780) end -= 720;
+    }
+    const duration = (end-start+1440)%1440;
+    if (!duration) return error('Start and finish must be different.');
+    const breakMinutes = times[3] === undefined ? (duration > 360 ? 30 : 0) : Number(times[3]);
+    if (breakMinutes >= duration) return error('The unpaid break must be shorter than the shift.');
+    return {type:'shift', place, start:clockText(start), end:clockText(end), breakMinutes, date:day.date};
+  }
+
+  function parse(raw, history = [], categories = [], defaultType = 'expense', today) {
     const text = String(raw || '').trim();
     if (!text) return null;
     const tokens = text.split(/\s+/);
     const last = tokens.at(-1).toLowerCase();
-    const prefixType = commands.get(tokens[0].toLowerCase());
+    const first = tokens[0].toLowerCase();
+    let prefixType = commands.get(first);
+    // Keep the old "shift 7.5 workplace" hours command when there is no schedule.
+    if (first === 'shift' && /^\d+(?:\.\d+)?$/.test(tokens[1]) && tokens.length > 2 &&
+        !/^(?:to|am|pm|[-–—])$/i.test(tokens[2]) && !/\d/.test(tokens.slice(2).join(' '))) prefixType = 'work';
+    if (prefixType === 'shift') return parseShift(tokens.slice(1).join(' '),today);
     // A full word at the end of an existing prefix entry can be part of its label.
     const wordSuffix = (last === 'income' || last === 'work') && (!prefixType || Number.isFinite(numberToken(tokens.at(-2))));
     const suffix = tokens.length > 1 && (last === 'i' || last === 'h' || wordSuffix);
     const type = suffix ? commands.get(last) : prefixType || defaultType;
+    if (type === 'shift') return parseShift(text,today);
     if (type !== 'expense') {
       const rest = suffix ? tokens.slice(0,-1) : prefixType ? tokens.slice(1) : tokens;
       const index = prefixType && !suffix ? rest.findIndex(token => Number.isFinite(numberToken(token))) : rest.length-1;

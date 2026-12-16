@@ -19,6 +19,9 @@ function github() {
     assert.equal(options.cache, 'no-store');
     assert.equal(options.redirect, 'error');
     const reply = (status, body) => ({status, json: async () => body});
+    if (url === 'https://api.github.com/user/repos?visibility=private&per_page=2') {
+      return reply(200, store.matches || [{private:store.private,full_name:'owner/data'}]);
+    }
     if (url === 'https://api.github.com/repos/owner/data') return reply(200, {private: store.private, full_name: 'owner/data'});
     assert.equal(url, 'https://api.github.com/repos/owner/data/contents/mito-sync-v1.json');
     const sha = () => String(store.version).padStart(40, '0');
@@ -43,24 +46,26 @@ function github() {
 function device(store, state, disk = new Map()) {
   const elements = new Map();
   const element = id => {
-    if (!elements.has(id)) elements.set(id, {value:'', addEventListener(type, fn) { this[type] = fn; }});
+    if (!elements.has(id)) elements.set(id, {value:'', addEventListener(type, fn) { this[type] = fn; },
+      setAttribute(name,value) { this[name]=value; }});
     return elements.get(id);
   };
   const timers = new Set();
+  const notices = [];
   const ctx = {
     document:{getElementById:element, addEventListener() {}}, navigator:{onLine:true}, crypto:webcrypto,
-    window:{addEventListener() {}, confirm: () => true}, fetch:store.fetch,
+    window:{addEventListener() {}}, MitoDialogs:{ask:async()=>false, notify:text=>notices.push(text)}, fetch:store.fetch,
     localStorage:{
       getItem: key => disk.get(key) ?? null, setItem:(key, val) => disk.set(key, val),
       removeItem:key => disk.delete(key), key:index => [...disk.keys()][index], get length() {return disk.size;}
     },
-    AbortController, TextDecoder, TextEncoder, atob, btoa, MitoCalendar:calendar,
+    AbortController, TextDecoder, TextEncoder, atob, btoa, MitoCalendar:calendar, queueMicrotask,
     setTimeout(fn) {timers.add(fn); return fn;}, clearTimeout: fn => timers.delete(fn), setInterval() {}
   };
   const sync = vm.runInNewContext(source + '\nMitoSync', ctx);
   sync.init({state, defaults, key, onRemote() { calendar.reconcile(state); }});
   const item = {
-    element, state, disk, ctx,
+    element, state, disk, ctx, notices,
     async flush() {
       for (const fn of Array.from(timers)) {
         timers.delete(fn);
@@ -78,6 +83,95 @@ function device(store, state, disk = new Map()) {
   };
   return item;
 }
+
+test('the header opens setup on a new device and syncs immediately after pairing', async () => {
+  const store=github(), phone=device(store,structuredClone(defaults));
+  let settings=false, scrolled=false;
+  phone.element('settingsBtn').click=()=>{settings=true;};
+  phone.element('syncHeading').focus=()=>{};
+  phone.element('syncHeading').scrollIntoView=()=>{scrolled=true;};
+  const button=phone.element('quickSync');
+  button.click();
+  await Promise.resolve();
+  assert.ok(settings && scrolled);
+  assert.equal(store.version,0);
+  await phone.pair();
+  const tablet=device(store,{...structuredClone(defaults), expenses:[entry('book')]});
+  await tablet.pair();
+  button.click();
+  assert.equal(button.disabled,true);
+  assert.equal(phone.notices.at(-1),'Syncing…');
+  await phone.flush();
+  assert.equal(button.disabled,false);
+  assert.equal(button['aria-busy'],'false');
+  assert.equal(phone.state.expenses[0].id,'book');
+  assert.equal(phone.notices.at(-1),'Sync complete.');
+  phone.ctx.navigator.onLine=false;
+  button.click(); await phone.flush();
+  assert.match(phone.notices.at(-1),/Offline/);
+  assert.equal(button.disabled,false);
+  phone.ctx.navigator.onLine=true;
+  store.private=false;
+  button.click(); await phone.flush();
+  assert.match(phone.notices.at(-1),/Sync paused/);
+  assert.equal(button.disabled,false);
+});
+
+test('token-only setup requires approval of a single private destination before writing', async () => {
+  const store=github(), phone=device(store,structuredClone(defaults));
+  const submit=()=>phone.element('syncSetup').submit({preventDefault(){}});
+  phone.element('syncToken').value=token;
+  store.matches=[{private:true,full_name:'owner/data'},{private:true,full_name:'other/repo'}];
+  await submit();
+  assert.match(phone.element('syncStatus').textContent,/name or URL/);
+  store.matches=null;
+  await submit();
+  assert.equal(phone.disk.size,0);
+  assert.equal(store.version,0);
+  let destination;
+  phone.ctx.MitoDialogs.ask=async (title,message)=>{destination=message;return true;};
+  await submit(); await phone.flush();
+  assert.match(destination,/owner\/data/);
+  assert.equal(store.version,1);
+  assert.equal(phone.element('syncToken').value,'');
+  assert.equal(JSON.stringify(store.data).includes(token),false);
+  assert.equal(destination.includes(token),false);
+});
+
+test('manual setup accepts the GitHub repository URL and rejects unrelated URLs', async () => {
+  const store=github(), phone=device(store,structuredClone(defaults));
+  const setup=phone.element('syncSetup');
+  phone.element('syncToken').value=token;
+  phone.element('syncRepo').value='https://example.com/owner/data';
+  await setup.submit({preventDefault(){}});
+  assert.equal(store.version,0);
+  phone.element('syncRepo').value='https://github.com/Owner/Data.git/';
+  await setup.submit({preventDefault(){}});
+  await phone.flush();
+  assert.equal(store.version,1);
+  assert.equal(phone.element('syncRepo').value,'owner/data');
+});
+
+test('cancelling the in-app repository switch keeps the current private connection', async () => {
+  const store=github(), phone=device(store,structuredClone(defaults));
+  await phone.pair();
+  const oldVersion=store.version;
+  let requested=false;
+  phone.ctx.MitoDialogs.ask=async (title,message)=>{
+    requested=true;
+    assert.match(title,/switch/i);
+    assert.match(message,/owner\/replacement/);
+    return false;
+  };
+  phone.element('syncRepo').value='owner/replacement';
+  phone.element('syncToken').value=token;
+  await phone.element('syncSetup').submit({preventDefault(){}});
+  await phone.flush();
+  assert.equal(requested,true);
+  assert.equal(store.version,oldVersion);
+  assert.equal(phone.element('syncSubmit').disabled,false);
+  assert.match(phone.element('syncStatus').textContent,/owner\/data/);
+});
 
 test('merges existing phone data, settings, categories and derived pay across devices', async () => {
   const store = github();

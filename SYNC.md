@@ -1,11 +1,11 @@
 # Sync your devices
 
-Mito can sync through a private GitHub repository that you control. Start on the phone that already contains your records. Open the updated app at its original address in the same browser or installed web app. Settings → Backup lets you export a copy before you begin.
+Tap **Sync** at the top of Mito to send and receive changes. Connected devices also sync automatically. On a new device, **Sync** opens one-time setup. Start with the phone that already contains your records. Settings → Backup lets you export a copy before you begin.
 
 1. In GitHub, create a **private** repository such as `mito-data` and select **Add a README**. Keep the repository separate from the one that publishes the app. Use its writable default branch. [Create a repository](https://github.com/new)
 2. Create a **fine-grained personal access token**. Under **Repository access**, choose **Only select repositories** and select the data repository. Under **Repository permissions**, set **Contents** to **Read and write**. Leave other permissions at their defaults. Set an expiration you are comfortable renewing. [Create a token](https://github.com/settings/personal-access-tokens/new?name=Mito%20sync&contents=write)
-3. In Mito, open **Settings → Device sync**. Enter `your-github-name/mito-data`, paste the token, and select **Connect and merge records**. Wait for the **Last synced** time.
-4. On your other devices, open Mito and repeat step 3 with the same repository. You can issue a separate token per device and revoke them individually. The first merge preserves unique records already on each device. For matching record IDs, the existing cloud copy takes precedence on first connection.
+3. In Mito, tap **Sync**, paste the token and select **Connect and merge records**. If the token can access one private repository, Mito shows its name for you to confirm. You can also enter the GitHub repository URL or `your-github-name/mito-data` directly. Wait for the **Last synced** time.
+4. On each new device, tap **Sync** and connect to the same private repository. You can issue a separate token per device and revoke them individually. The first merge preserves unique records already on each device. For matching record IDs, the existing cloud copy takes precedence on first connection.
 
 ## What to expect
 

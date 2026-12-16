@@ -34,6 +34,11 @@ const MitoDashboard = (() => {
     const review = gid('dashboardReviewShifts');
     review.hidden = past === 0;
     if (past) review.textContent = 'Confirm hours for '+past+' past '+(past === 1 ? 'shift' : 'shifts');
+    const agenda = gid('homeShiftAgenda');
+    if (!agenda.hidden) {
+      MitoCalendar.renderAgenda(agenda);
+      return;
+    }
     shifts.sort((a,b)=>a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.place.localeCompare(b.place));
     const markup = shifts.length ? shifts.map(s => {
       const time = s.start+'–'+s.end+(s.end < s.start ? ' (+1 day)' : '');
@@ -80,6 +85,17 @@ const MitoDashboard = (() => {
   }
 
   function init() {
+    const toggle=gid('homeAgendaToggle');
+    toggle.addEventListener('click',()=>{
+      const agenda=gid('homeShiftAgenda');
+      const showAll=agenda.hidden;
+      agenda.hidden=!showAll;
+      gid('upcomingList').hidden=showAll;
+      gid('upcomingHeading').textContent=showAll ? 'All shifts' : 'Upcoming shifts';
+      toggle.textContent=showAll ? 'Show upcoming shifts' : 'Show all shifts';
+      toggle.setAttribute('aria-expanded',String(showAll));
+      refreshUpcoming();
+    });
     const range = gid('dashboardRange');
     const saved = localStorage.getItem(rangePreference);
     if (periods.has(saved)) range.value=saved;
