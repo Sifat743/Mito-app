@@ -19,10 +19,10 @@
     <header class="topbar">
       <h1 class="brand"><span class="brandMark" aria-hidden="true"><i></i><i></i><i></i></span>Mito</h1>
       <div class="topActions">
-        <button class="iconBtn" id="quickSync" type="button" aria-label="Sync now">Sync</button>
-        <button class="iconBtn" id="searchToggleBtn" aria-expanded="false" aria-controls="searchInline">Search</button>
-        <button class="iconBtn" id="reportBtn">Report</button>
-        <button class="iconBtn" id="settingsBtn">Settings</button>
+        <button class="iconBtn" id="quickSync" type="button" aria-label="Sync now"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8.5 8.5 0 0 0-15-2L3 10m0-6v6h6m-5 5a8.5 8.5 0 0 0 15 2l2-3m0 6v-6h-6"/></svg>Sync</button>
+        <button class="iconBtn" id="searchToggleBtn" aria-label="Search" title="Search" aria-expanded="false" aria-controls="searchInline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
+        <button class="iconBtn" id="reportBtn" aria-label="Report" title="Report"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 16v-4m4 4V7m4 9v-6"/></svg><span>Report</span></button>
+        <button class="iconBtn" id="settingsBtn" aria-label="Settings" title="Settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg><span>Settings</span></button>
       </div>
     </header>
         <div class="searchInline" id="searchInline" hidden>
@@ -66,8 +66,9 @@
       </section>
       <div id="homeQuickSlot"></div>
       <section class="dashUpcoming" aria-labelledby="upcomingHeading">
-        <div class="dashSectionHeading"><h3 id="upcomingHeading">Upcoming shifts</h3><button class="sheetBtn" type="button" id="dashboardAddShift">Add shift</button></div>
-        <button class="miniBtn" type="button" id="homeAgendaToggle" aria-controls="homeShiftAgenda" aria-expanded="false">Show all shifts</button>
+        <div class="dashSectionHeading"><h3 id="upcomingHeading">Upcoming shifts</h3>
+          <button class="miniBtn" type="button" id="homeAgendaToggle" aria-label="Show all shifts" aria-controls="homeShiftAgenda" aria-expanded="false">All shifts</button>
+          <button class="sheetBtn" type="button" id="dashboardAddShift" aria-label="Add shift">Add shift</button></div>
         <div id="upcomingList" class="list dashScroll" role="region" aria-labelledby="upcomingHeading" tabindex="0"></div>
         <div id="homeShiftAgenda" data-shift-agenda tabindex="-1" hidden></div>
         <button id="dashboardReviewShifts" type="button" class="miniBtn" hidden>Confirm hours for past shifts</button>
@@ -85,7 +86,7 @@
         <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp quickOverlap" enterkeyhint="done" autocomplete="off">
         <button class="enterBtn" id="addSmartBtn" type="button">Save</button>
       </div>
-      <p class="quickSub" id="quickHelp">End with <b>income / I</b> or <b>work / H</b>. For a shift, try <b>S LMH 6 230 14 Aug</b>.</p>
+      <p class="quickSub" id="quickHelp">End with <b>I</b> for income or <b>H</b> for hours. Try <b>S LMH 6 230 14 Aug</b> for a shift.</p>
       <label class="field quickCategory" id="quickCategoryField" hidden>Category for this item
         <select class="input" id="quickCategory"></select>
       </label>
@@ -113,28 +114,15 @@
     </section>
 
     <div class="panel hidden" id="expensePanel">
-      <section class="expenseAgenda" aria-labelledby="expenseAgendaHeading">
-        <div class="dashSectionHeading"><h3 id="expenseAgendaHeading">All shifts</h3><button class="miniBtn" type="button" id="expenseAgendaToday" hidden>Jump to today</button></div>
-        <div id="expenseShiftAgenda" data-shift-agenda tabindex="-1"></div>
-      </section>
-      <div class="fortRow">
-        <div class="panelTitle">Category summary</div>
-        <button class="miniBtn" id="toggleExpenseSummary" aria-label="Category summary">▾</button>
-      </div>
+      <button class="fortRow sectionToggle" id="toggleExpenseSummary"><span class="panelTitle">Category summary</span></button>
       <div class="list collapseBox" id="expenseSummaryBox" style="margin-bottom:10px"></div>
-      <div class="fortRow">
-        <div class="panelTitle" id="expensePeriodLabel">Monthly entries</div>
-        <button class="miniBtn" id="toggleExpenseItems" aria-label="Expense entries">▾</button>
-      </div>
+      <button class="fortRow sectionToggle" id="toggleExpenseItems"><span class="panelTitle" id="expensePeriodLabel">Monthly entries</span></button>
       <div class="list collapseBox open" id="expenseItemsBox"><div class="list" id="expenseList"></div></div>
     </div>
 
     <div class="panel hidden" id="incomePanel">
 
-      <div class="fortRow">
-        <div class="panelTitle" id="incomePeriodLabel">Monthly receipts</div>
-        <button class="miniBtn" id="toggleIncomeItems" aria-label="Income entries">▾</button>
-      </div>
+      <button class="fortRow sectionToggle" id="toggleIncomeItems"><span class="panelTitle" id="incomePeriodLabel">Monthly receipts</span></button>
       <div class="list collapseBox open" id="incomeItemsBox"><div class="list" id="incomeList"></div></div>
     </div>
 
@@ -151,6 +139,7 @@
           <button class="miniBtn" id="nextFortnight" aria-label="Next fortnight">›</button>
         </div>
       </div>
+      <progress id="hoursProgress" aria-label="Confirmed hours towards fortnight limit" value="0" max="48"></progress>
       <div class="list" id="weeklyHours"></div>
       <div class="alert" id="workAlert"></div>
       <div class="small" id="workListPeriod"></div>
@@ -165,11 +154,11 @@
 
   <nav class="nav" aria-label="Main navigation">
     <div class="navGrid">
-      <button class="tab active" data-tab="home">Home</button>
-      <button class="tab" data-tab="expense">Expenses</button>
-      <button class="tab" data-tab="income">Income</button>
-      <button class="tab" data-tab="work">Hours</button>
-      <button class="tab" data-tab="calendar">Calendar</button>
+      <button class="tab active" data-tab="home"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z"/></svg>Home</button>
+      <button class="tab" data-tab="expense"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6m-6 4h4"/></svg>Expenses</button>
+      <button class="tab" data-tab="income"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h11v4m2 0H6a2 2 0 0 1-2-2v12c0 1 .9 2 2 2h13a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm2 4h-5a2 2 0 0 0 0 4h5"/></svg>Income</button>
+      <button class="tab" data-tab="work"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Hours</button>
+      <button class="tab" data-tab="calendar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h1m3 0h1m3 0h1"/></svg>Calendar</button>
     </div>
   </nav>
 
@@ -201,7 +190,6 @@
 <div class="sheetBg" id="settingsBg">
     <div class="sheet">
       <div class="sheetHead"><div class="sheetTitle">Settings</div><button class="iconBtn" id="closeSettings">✕</button></div>
-      <div id="syncPanel" class="section"></div>
       <div class="section settingsTheme">
         <div class="appearanceHead"><h4>Appearance</h4><button type="button" class="sheetBtn alt" id="themeToggleBtn">Use light theme</button></div>
         <fieldset class="paletteChoices" id="paletteChoices">
@@ -213,20 +201,24 @@
           </div>
         </fieldset>
       </div>
-      <div class="section">
-        <h4>Fortnight</h4>
+      <details class="section" id="syncOptions">
+        <summary id="syncHeading">Device sync</summary>
+        <div id="syncPanel"></div>
+      </details>
+      <details class="section">
+        <summary>Fortnight &amp; spending alerts</summary>
         <div class="field"><label>Fortnight start date</label><input class="input" type="date" id="fortnightStart"></div>
         <div class="field"><label>Hour alert limit</label><input class="input" type="number" step="0.1" min="1" id="hourLimit"></div>
         <div class="small">Set this once. Work hours are grouped into 14-day blocks from this date.</div>
         <div class="field"><label>Monthly expense warning threshold</label><input class="input" type="number" step="0.01" min="0" id="expenseThreshold"></div>
         <div class="small">If this month's spending goes over the threshold, the front expense card turns red.</div>
         <div class="field"><label>Monthly income target threshold</label><input class="input" type="number" step="0.01" min="0" id="incomeThreshold"></div>
-        <div class="small">If this month's income is above the threshold, the income card turns green. If below, it turns red.</div>
+        <div class="small">The monthly income total turns red when it falls below this target.</div>
         <div class="field"><label>Large purchase threshold</label><input class="input" type="number" step="0.01" min="0" id="singleExpenseThreshold"></div>
         <div class="small">Purchases above this amount get a label in the expense list.</div>
-      </div>
-      <div class="section">
-        <h4>Backup</h4>
+      </details>
+      <details class="section">
+        <summary>Backup &amp; import</summary>
         <div class="sheetBtns">
           <button class="sheetBtn" id="downloadBackupBtn" type="button">Download backup</button>
           <button class="sheetBtn" id="exportJsonBtn" type="button">Show export JSON</button>
@@ -239,9 +231,9 @@
         <input type="file" id="importFile" accept=".json,.txt,.csv,.xls,.xlsx,application/json,text/plain,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" />
         <div class="small" id="importFileName">No file selected.</div>
         <div class="small">Import adds records to this device. Matching IDs update existing records. A JSON backup includes shifts and workplaces.</div>
-      </div>
-      <div class="section">
-        <h4>Categories</h4>
+      </details>
+      <details class="section">
+        <summary>Expense categories</summary>
         <div class="field"><label>Add category</label><div class="quickWrap"><input class="quickInput" id="newCategoryName" placeholder="e.g. Charity"><button class="enterBtn" type="button" id="addCategoryBtn">Add</button></div></div>
         <div class="small">Rename any category below. This also updates existing expense entries in that category.</div>
         <div class="catList" id="categoryListBox"></div>
@@ -262,7 +254,7 @@
             <div class="categoryItemsBox" id="categoryItemsBox"></div>
           </div>
         </div>
-      </div>
+      </details>
     </div>
   </div>
 

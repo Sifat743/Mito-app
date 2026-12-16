@@ -2,7 +2,7 @@
 
 const scope = self.registration.scope;
 const cachePrefix = 'mito-shell-' + new URL(scope).pathname + '-';
-const cacheName = cachePrefix + 'v42-1';
+const cacheName = cachePrefix + 'v43-1';
 const shell = [
   'index.html', 'app.css', 'app.js', 'ui.js', 'backup.js', 'ledger.js', 'quick-entry.js', 'calendar.js',
   'calendar.css', 'dashboard.js', 'shift-rates.js', 'sa-holidays.js', 'shift-dates.js', 'sync.js', 'manifest.webmanifest', 'manifest.json', 'icon-192.png',

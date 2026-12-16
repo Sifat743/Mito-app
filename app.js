@@ -2,6 +2,7 @@ const KEY='hishebi_simple_v32';
 const paletteKey = KEY + '.palette';
 const paletteNames = ['forest','ocean','plum'];
 const currencyFormat = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD',currencyDisplay:'narrowSymbol'});
+const shortDate = new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric'});
 const state=loadState();
 let activeTab='home';
 let fortnightOffset=0;
@@ -43,12 +44,6 @@ function wire(){
       if(row) MitoCalendar.openShift(row.dataset.key);
     });
   }
-  gid('expenseAgendaToday').addEventListener('click',()=>{
-    const dates=Array.from(gid('expenseShiftAgenda').querySelectorAll('time[datetime]'));
-    const nearest=dates.find(day=>day.dateTime>=todayISO()) || dates.at(-1);
-    const row=nearest?.closest('section').querySelector('.cal-shift');
-    if(row) { row.scrollIntoView({block:'nearest'}); row.focus({preventScroll:true}); }
-  });
   gid('addSmartBtn').addEventListener('click', addSmart);
   el.quickEntry.addEventListener('input', ()=>renderSmartHint());
   gid('quickCategory').addEventListener('change', ()=>renderSmartHint());
@@ -64,7 +59,10 @@ function wire(){
     e.preventDefault();
     if(!e.repeat) addSmart();
   });
-  document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>setTab(btn.dataset.tab)));
+  document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>{
+    setTab(btn.dataset.tab);
+    window.scrollTo(0,0);
+  }));
   (gid('settingsBtn')||gid('openSettings'))?.addEventListener('click',()=>el.settingsBg.classList.add('show'));
   gid('closeSettings')?.addEventListener('click',()=>el.settingsBg.classList.remove('show'));
   gid('closeEdit')?.addEventListener('click',closeEdit);
@@ -78,7 +76,12 @@ function wire(){
   el.expenseThreshold.addEventListener('change',()=>{ const n=Number(el.expenseThreshold.value); state.expenseThreshold=n>=0?n:1000; el.expenseThreshold.value=String(state.expenseThreshold); afterChange(false); });
   el.incomeThreshold.addEventListener('change',()=>{ const n=Number(el.incomeThreshold.value); state.incomeThreshold=n>=0?n:0; el.incomeThreshold.value=String(state.incomeThreshold); afterChange(false); });
   el.singleExpenseThreshold.addEventListener('change',()=>{ const n=Number(el.singleExpenseThreshold.value); state.singleExpenseThreshold=n>=0?n:100; el.singleExpenseThreshold.value=String(state.singleExpenseThreshold); afterChange(false); });
-  const wireCollapse=(btnId, boxId)=>{ const btn=gid(btnId), box=gid(boxId); btn.setAttribute('aria-controls',boxId); const sync=()=>{ const open=box.classList.contains('open'); btn.textContent=open?'▴':'▾'; btn.setAttribute('aria-expanded',String(open)); }; sync(); btn.addEventListener('click',()=>{ box.classList.toggle('open'); sync(); }); };
+  const wireCollapse=(btnId, boxId)=>{
+    const btn=gid(btnId), box=gid(boxId);
+    btn.setAttribute('aria-controls',boxId);
+    btn.setAttribute('aria-expanded',String(box.classList.contains('open')));
+    btn.addEventListener('click',()=>btn.setAttribute('aria-expanded',String(box.classList.toggle('open'))));
+  };
   wireCollapse('toggleExpenseSummary','expenseSummaryBox');
   wireCollapse('toggleExpenseItems','expenseItemsBox');
   wireCollapse('toggleIncomeItems','incomeItemsBox');
@@ -240,6 +243,7 @@ function applyTheme(){
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
 }
 function setTab(tab){
+  if(activeTab!==tab && !gid('searchInline').hidden) closeInlineSearch();
   activeTab=tab;
   document.body.dataset.view=tab;
   const quickSlot=gid(tab==='home'?'homeQuickSlot':'ledgerQuickSlot');
@@ -251,7 +255,6 @@ function setTab(tab){
     if(active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
     gid(button.dataset.tab+'Panel').classList.toggle('hidden',!active);
   }
-  if((tab==='calendar' || tab==='home') && !gid('searchInline').hidden) closeInlineSearch();
   updateEntryHeading();
   render();
 }
@@ -370,7 +373,7 @@ function render(){
   const incomeRows=filteredRowsForSearch('income',state.income.filter(x=>x.date.startsWith(ym)),ym);
   const workRows=filteredRowsForSearch('work',hours.rows,currentRange.start);
   gid('ledgerMonth').value=ym;
-  gid('overviewTitle').textContent=monthName;
+  gid('overviewTitle').textContent=activeTab==='income'?'Income':'Expenses';
   el.spentCard.textContent=money(spent);
   el.incomeCard.textContent=money(received);
   const expenseLimit=Number(state.expenseThreshold ?? 1000);
@@ -381,7 +384,9 @@ function render(){
   gid('expensePeriodLabel').textContent=listPeriodLabel('Entries',monthName,ym);
   gid('incomePeriodLabel').textContent=listPeriodLabel('Receipts',monthName,ym);
 
-  const rangeLabel=(start,end)=>humanDatePlain(start)+' – '+humanDatePlain(end);
+  const rangeLabel=(start,end)=>shortDate.formatRange
+    ? shortDate.formatRange(new Date(start+'T12:00:00'),new Date(end+'T12:00:00'))
+    : humanDatePlain(start)+' – '+humanDatePlain(end);
   const formatHours=value=>Number(value.toFixed(2)).toString();
   const dates=rangeLabel(currentRange.start,currentRange.end);
   el.fortnightLabel.textContent=dates;
@@ -390,6 +395,11 @@ function render(){
   gid('weeklyHours').innerHTML=weekRow('Week 1',currentRange.start,shiftDate(currentRange.start,6),hours.first)
     +weekRow('Week 2',shiftDate(currentRange.start,7),currentRange.end,hours.second);
   const remaining=state.hourLimit-hours.total;
+  const meter=gid('hoursProgress');
+  meter.max=state.hourLimit;
+  meter.value=hours.total;
+  meter.setAttribute('aria-valuetext',formatHours(hours.total)+' of '+state.hourLimit+' hours');
+  meter.classList.toggle('overLimit',remaining<0);
   el.workAlert.textContent=remaining<0 ? `${formatHours(-remaining)} h above your ${state.hourLimit} h fortnight limit.` : `${formatHours(remaining)} h remaining of your ${state.hourLimit} h fortnight limit.`;
   el.workAlert.classList.toggle('overLimit',remaining<0);
   gid('workListPeriod').textContent=listPeriodLabel('Work entries',dates,currentRange.start);
@@ -401,10 +411,6 @@ function render(){
   renderList(el.incomeList, incomeRows, 'income');
   renderList(el.workList, workRows, 'work');
   if(activeTab==='calendar') MitoCalendar.render();
-  if(activeTab==='expense') {
-    MitoCalendar.renderAgenda(gid('expenseShiftAgenda'));
-    gid('expenseAgendaToday').hidden=!state.shifts.length;
-  }
   if(activeTab==='home') MitoDashboard.render();
   renderSmartHint();
 }
@@ -711,17 +717,34 @@ function renderList(container, items, type){
 }
 
 function rowHtml(item,type){
-  if(item.shiftId) return `<div class="item"><div class="itemMain"><div class="itemTitle">${esc(item.place || item.item)}</div><div class="itemMeta">${esc(humanDate(item.date))} · Shift</div></div><div class="rowBtns"><strong>${type==='income'?esc(money(item.amount)):esc(Number(item.hours.toFixed(2))+' h')}</strong><button class="rowBtn" data-edit data-type="${attr(type)}" data-id="${attr(item.id)}">View shift</button></div></div>`;
-  if(type==='expenses') return `<div class="item"><div class="itemMain"><div class="itemTitle">${esc(item.item)}</div><div class="itemMeta"><span class="catBadge">${esc(item.category || 'Other')}</span>${esc(humanDate(item.date))}</div></div><div class="rowBtns"><div class="itemValueWrap">${Number(item.amount||0)>Number(state.singleExpenseThreshold??100) ? '<span class="largePurchase">Large</span>' : ''}<span class="itemValue">${esc(money(item.amount))}</span></div><button class="rowBtn" data-edit data-type="expenses" data-id="${attr(item.id)}">Edit</button><button class="rowBtn danger" data-del data-type="expenses" data-id="${attr(item.id)}">Delete</button></div></div>`;
-  if(type==='income') return `<div class="item"><div class="itemMain"><div class="itemTitle">${esc(item.item||'Income')}</div><div class="itemMeta">${esc(humanDate(item.date))}</div></div><div class="rowBtns"><div class="itemValue">${esc(money(item.amount))}</div><button class="rowBtn" data-edit data-type="income" data-id="${attr(item.id)}">Edit</button><button class="rowBtn danger" data-del data-type="income" data-id="${attr(item.id)}">Delete</button></div></div>`;
-  return `<div class="item"><div class="itemMain"><div class="itemTitle">${esc(item.place||'Work')}</div><div class="itemMeta">${esc(humanDate(item.date))}</div></div><div class="rowBtns"><div class="itemValue">${esc(Number(item.hours||0).toFixed(2))} h</div><button class="rowBtn" data-edit data-type="work" data-id="${attr(item.id)}">Edit</button><button class="rowBtn danger" data-del data-type="work" data-id="${attr(item.id)}">Delete</button></div></div>`;
+  const work=type==='work', expense=type==='expenses';
+  const title=work ? item.place||'Work' : item.item||(expense?'Expense':'Income');
+  const amount=work ? Number(Number(item.hours).toFixed(2))+' h' : money(item.amount);
+  const large=expense && Number(item.amount)>Number(state.singleExpenseThreshold??100);
+  const category=expense ? `<span class="catBadge">${esc(item.category||'Other')}</span>` : '';
+  const attributes=`data-type="${attr(type)}" data-id="${attr(item.id)}"`;
+  const action=item.shiftId?'View shift':'Edit';
+  return `<div class="item transaction">
+    <button class="transaction-main" type="button" data-edit ${attributes} title="${action}">
+      <span class="itemMain"><span class="itemTitle">${esc(title)}</span>
+        <span class="itemMeta">${category}${esc(humanDate(item.date))}${item.shiftId?' · Shift':''}</span>
+      </span>
+      <span class="transaction-value"><span class="itemValue">${esc(amount)}</span>
+        ${large ? '<span class="largePurchase">Large purchase</span>' : ''}
+      </span>
+      <span class="transaction-action">${action}</span>
+    </button>
+    ${item.shiftId?'':`<button type="button" data-del ${attributes} title="Delete" aria-label="Delete ${attr(title)}" class="delete-entry">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16m-14 0 1 14h10l1-14M9 6V3h6v3M10 10v6m4-6v6"/></svg>
+    </button>`}
+  </div>`;
 }
 
 function money(n){ return currencyFormat.format(Number(n||0)); }
 function sum(arr){ return arr.reduce((a,b)=>a+Number(b||0),0); }
 function byDateDesc(a,b){ return String(b.date).localeCompare(String(a.date)); }
 function humanDate(iso){ const base=humanDatePlain(iso); const t=todayISO(); const y=shiftDate(t,-1); if(iso===t) return `Today • ${base}`; if(iso===y) return `Yesterday • ${base}`; return base; }
-function humanDatePlain(iso){ return iso.split('-').reverse().join('-'); }
+function humanDatePlain(iso){ return validISO(iso) ? shortDate.format(new Date(iso+'T12:00:00')) : iso; }
 function titleCase(s){ return String(s||'').trim().replace(/[_-]+/g,' ').split(/\s+/).filter(Boolean).map(w=>w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()).join(' '); }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function attr(s){ return esc(String(s)).replace(/"/g,'&quot;'); }

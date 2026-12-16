@@ -323,6 +323,8 @@ const MitoSync = (() => {
       document.getElementById('settingsBtn').click();
       // Let the settings sheet finish its initial focus management first.
       queueMicrotask(() => {
+        const options = document.getElementById('syncOptions');
+        if (options) options.open=true;
         const heading = document.getElementById('syncHeading');
         heading.focus({preventScroll:true});
         heading.scrollIntoView({block:'nearest'});
@@ -447,7 +449,6 @@ const MitoSync = (() => {
     writer = makeId();
     const panel = document.getElementById('syncPanel');
     panel.innerHTML = `<section aria-labelledby="syncHeading">
-      <h4 id="syncHeading" tabindex="-1">Device sync</h4>
       <p id="syncStatus" class="small" role="status"></p>
       <form id="syncSetup">
         <p class="small">Connect once on each device. Start with the device that has your records.</p>

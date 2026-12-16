@@ -1,6 +1,6 @@
 # Sync your devices
 
-Tap **Sync** at the top of Mito to send and receive changes. Connected devices also sync automatically. On a new device, **Sync** opens one-time setup. Start with the phone that already contains your records. Settings → Backup lets you export a copy before you begin.
+Tap **Sync** at the top of Mito to send and receive changes. Connected devices also sync automatically. On a new device, **Sync** opens one-time setup. Start with the phone that already contains your records. Settings → Backup & import lets you export a copy before you begin.
 
 1. In GitHub, create a **private** repository such as `mito-data` and select **Add a README**. Keep the repository separate from the one that publishes the app. Use its writable default branch. [Create a repository](https://github.com/new)
 2. Create a **fine-grained personal access token**. Under **Repository access**, choose **Only select repositories** and select the data repository. Under **Repository permissions**, set **Contents** to **Read and write**. Leave other permissions at their defaults. Set an expiration you are comfortable renewing. [Create a token](https://github.com/settings/personal-access-tokens/new?name=Mito%20sync&contents=write)

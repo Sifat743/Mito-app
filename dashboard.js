@@ -43,7 +43,7 @@ const MitoDashboard = (() => {
     const markup = shifts.length ? shifts.map(s => {
       const time = s.start+'–'+s.end+(s.end < s.start ? ' (+1 day)' : '');
       const inProgress = s.date+'T'+s.start <= clock;
-      return `<button type="button" data-upcoming="${attr(s.id)}" class="upcomingRow">
+      return `<button type="button" data-upcoming="${attr(s.id)}" class="upcomingRow" style="--job:${MitoCalendar.workplaceColour(s.workplaceId)}">
         <span><strong>${esc(s.place)}</strong><span class="small">${esc(displayDate(s.date,shiftDay))}</span></span>
         <span class="upcomingTime">${esc(time)}${inProgress ? '<span class="small">In progress</span>' : ''}</span>
       </button>`;
@@ -92,7 +92,8 @@ const MitoDashboard = (() => {
       agenda.hidden=!showAll;
       gid('upcomingList').hidden=showAll;
       gid('upcomingHeading').textContent=showAll ? 'All shifts' : 'Upcoming shifts';
-      toggle.textContent=showAll ? 'Show upcoming shifts' : 'Show all shifts';
+      toggle.textContent=showAll ? 'Upcoming' : 'All shifts';
+      toggle.setAttribute('aria-label',showAll ? 'Show upcoming shifts' : 'Show all shifts');
       toggle.setAttribute('aria-expanded',String(showAll));
       refreshUpcoming();
     });

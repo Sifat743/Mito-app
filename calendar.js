@@ -151,6 +151,28 @@ const MitoCalendar = (() => {
   const finishTime = s => Date.parse(endDate(s) + 'T' + s.end + ':00');
   const ended = (s, now = new Date()) => finishTime(s) <= now;
   const sorted = rows => [...rows].sort((a,b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  const calendarView = () => ['day','week','month'].includes(view);
+
+  // Resolve colour collisions in ID order so a synced roster looks the same
+  // even when two devices received the workplaces in a different order.
+  let colourJobs;
+  const jobColours=new Map();
+  function workplaceColour(id) {
+    if (colourJobs!==state.workplaces || jobColours.size!==state.workplaces.length) {
+      colourJobs=state.workplaces;
+      jobColours.clear();
+      const used=new Set();
+      for (const key of colourJobs.map(job=>job.id).sort()) {
+        let index=0;
+        for (const char of key) index=(31*index+char.charCodeAt(0))%8;
+        if (used.size===8) used.clear();
+        while (used.has(index)) index=(index+1)%8;
+        used.add(index);
+        jobColours.set(key,'var(--job-'+index+')');
+      }
+    }
+    return jobColours.get(id) || 'var(--accent)';
+  }
 
   // Compare local calendar times directly. The end is exclusive, so two
   // shifts can meet at the same minute, including at midnight.
@@ -213,7 +235,7 @@ const MitoCalendar = (() => {
       event.preventDefault();
       selectedDate = shiftDate(button.dataset.key, keyDays[event.key]);
       month = selectedDate.slice(0,7);
-      view = 'day';
+      if (view!=='week') view = 'day';
       updateView('[data-cal="day"][data-key="' + selectedDate + '"]');
     });
     root.addEventListener('click', event => {
@@ -223,20 +245,32 @@ const MitoCalendar = (() => {
       if (cal!=='day') lastTap=null;
       if (cal === 'jobs') showJobs();
       if (cal === 'add') shiftForm();
+      if (cal === 'week-add') shiftForm(null,null,null,[],{date:key});
       if (cal === 'shift') openShift(key);
+      if (cal === 'week-day') {
+        selectedDate=key;
+        month=key.slice(0,7);
+        view='day';
+        updateView('#cal-agenda-heading');
+        root.querySelector('.cal-period').scrollIntoView({block:'nearest'});
+      }
       if (cal === 'day') {
         selectedDate = key;
         month = key.slice(0,7);
-        view = 'day';
+        if (view!=='week') view = 'day';
         const now=performance.now();
         const doubleTap=event.detail>0 && lastTap?.day===key && now-lastTap.time<450;
         lastTap=event.detail>0 && !doubleTap ? {day:key,time:now} : null;
         updateView('[data-cal="day"][data-key="' + key + '"]');
         if (doubleTap) shiftForm();
       }
-      if (['selected','month','all','unpaid','confirm'].includes(cal)) {
-        view = cal === 'selected' ? 'day' : cal;
-        updateView(cal === 'month' ? '#cal-agenda-heading' : '[data-cal="' + cal + '"]');
+      if (['selected','day-view','week','month','all','unpaid','confirm'].includes(cal)) {
+        view = cal === 'selected' || cal === 'day-view' ? 'day' : cal;
+        updateView('[data-cal="' + cal + '"]');
+        if (cal==='week') root.querySelector('.cal-period').scrollIntoView({block:'start'});
+      }
+      if (['prev-week','next-week','this-week'].includes(cal)) {
+        moveWeek(cal);
       }
       if (cal === 'prev' || cal === 'next' || cal === 'today') {
         if (cal === 'today') {
@@ -249,6 +283,12 @@ const MitoCalendar = (() => {
         updateView('[data-cal="' + cal + '"]');
       }
     });
+  }
+
+  function moveWeek(action) {
+    selectedDate=action==='this-week' ? todayISO() : ledger.shiftDate(selectedDate,action==='next-week'?7:-7);
+    month=selectedDate.slice(0,7);
+    updateView('[data-cal="'+action+'"]');
   }
 
   function updateView(selector) {
@@ -271,26 +311,198 @@ const MitoCalendar = (() => {
   }
 
   function shiftsOnDay(days, day) {
-    const previous = days.get(shiftDate(day, -1)) || [];
+    const previous = days.get(ledger.shiftDate(day, -1)) || [];
     const overnight = previous.filter(shift => shift.end < shift.start && shift.end !== '00:00');
     return overnight.concat(days.get(day) || []);
   }
 
-  function monthGrid(shiftsByDate) {
-    const labels = ['M','T','W','T','F','S','S'].map(d => `<span class="cal-weekday" aria-hidden="true">${d}</span>`).join('');
+  function weekSchedule(anchor, shiftsByDate) {
+    const offset=(new Date(anchor+'T12:00:00Z').getUTCDay()+6)%7;
+    const start=ledger.shiftDate(anchor,-offset);
+    let minutes=0, count=0;
+    const days=Array.from({length:7},(_,i)=>{
+      const date=ledger.shiftDate(start,i);
+      let daily=0;
+      const slots=shiftsOnDay(shiftsByDate,date).map(shift=>{
+        // Show each part of an overnight shift, but count all paid hours
+        // on its start date, just as the Hours tab does.
+        const continued=shift.date!==date;
+        const untilMidnight=!continued && shift.end<shift.start;
+        if (!continued && shift.status!=='cancelled') {
+          daily+=paidMinutes(shift);
+          count++;
+        }
+        return {shift,continued,from:continued?'00:00':shift.start,to:untilMidnight?'24:00':shift.end};
+      });
+      for (const slot of slots) {
+        slot.overlap=slot.shift.status!=='cancelled' && slots.some(other=>other!==slot &&
+          other.shift.status!=='cancelled' && slot.from<other.to && other.from<slot.to);
+      }
+      minutes+=daily;
+      return {date,slots,minutes:daily};
+    });
+    return {start,end:days[6].date,days,count,minutes};
+  }
+
+  function weekSlot({shift,continued,from,to,overlap}) {
+    const status = shift.status==='cancelled' ? 'Cancelled' : continued ? 'From previous day' :
+      to==='24:00' && shift.end!=='00:00' ? 'Continues tomorrow' : shift.status==='finished' ? payroll(shift) : '';
+    const left=100*toMinutes(from)/1440, right=100*(1440-toMinutes(to))/1440;
+    return `<button type="button" class="week-slot" data-cal="shift" data-key="${attr(shift.id)}" data-state="${shift.status}"
+        style="--job:${workplaceColour(shift.workplaceId)};--left:${left}%;--right:${right}%" aria-label="${attr(slotLabel(shift)+' · '+payroll(shift)+(overlap?' · Overlap':''))}">
+      <span class="slot-info"><strong>${esc(shift.place)}</strong><span>${from}–${to}</span></span>
+      ${status?`<small>${status}</small>`:''}
+      ${overlap?'<small class="week-conflict">Overlap</small>':''}
+      <span class="slot-track" aria-hidden="true"><i></i></span>
+    </button>`;
+  }
+
+  function weekMarkup(week) {
+    const range = slotDate.formatRange ? slotDate.formatRange(new Date(week.start+'T12:00:00'),new Date(week.end+'T12:00:00')) :
+      dayName(week.start)+' – '+dayName(week.end);
+    return `<section id="cal-week" class="cal-week card" aria-labelledby="cal-agenda-heading">
+      <div class="week-header">
+        <button type="button" class="miniBtn" data-cal="prev-week" aria-label="Previous week">‹</button>
+        <h3 id="cal-agenda-heading" aria-live="polite" tabindex="-1">${esc(range)}</h3>
+        <button type="button" class="miniBtn" data-cal="next-week" aria-label="Next week">›</button>
+      </div>
+      <div class="week-info"><span id="week-total">${week.count} ${week.count===1?'shift':'shifts'} · <strong>${duration(week.minutes)}</strong></span>
+        <button type="button" class="miniBtn" data-cal="this-week">This week</button></div>
+      <div class="week-axis" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      ${week.days.map(({date,minutes,slots},i)=>`<div class="week-day" data-week-date="${date}" ${date===todayISO()?'aria-current="date"':''}>
+        <button type="button" class="week-label" data-cal="week-day" data-key="${date}" aria-label="View ${attr(fullDate(date))}">
+          <span>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i]}</span><b>${Number(date.slice(-2))}</b>
+          ${minutes?`<small>${duration(minutes)}</small>`:''}
+        </button>
+        <div class="week-slots">${slots.length ? slots.map(weekSlot).join('') : '<span class="week-free">No shifts</span>'}</div>
+        <button type="button" class="week-add" data-cal="week-add" data-key="${date}" aria-label="Add shift on ${attr(fullDate(date))}">+</button>
+      </div>`).join('')}
+      <p class="cal-meta">Includes scheduled and finished shifts, less breaks. Overnight hours count on the start day.</p>
+      <details class="week-help"><summary>Week controls</summary>
+        <p>Swipe to change weeks. Tap a shift for details or + to add one. Hold a scheduled shift and drag to another day, or drag either end of its bar to adjust the time. Review the change before saving.</p>
+      </details>
+      <output class="week-feedback" hidden></output>
+    </section>`;
+  }
+
+  // Dragging only proposes an edit. The regular form checks overlaps, rates
+  // and breaks, and is the only place that writes the change.
+  function enableWeekGestures(element) {
+    const feedback=element.querySelector('.week-feedback');
+    let press,timer,suppressClick=false;
+    function clear() {
+      clearTimeout(timer);
+      press=null;
+      feedback.hidden=true;
+      element.querySelectorAll('.week-dragging,.week-target').forEach(el=>el.classList.remove('week-dragging','week-target'));
+    }
+    function activate() {
+      if (!press?.slot || !element.isConnected) return;
+      press.active=true;
+      press.slot.classList.add('week-dragging');
+      feedback.hidden=false;
+      feedback.textContent='Drag to another day or adjust the time';
+    }
+    function start(target,point,touch) {
+      clear();
+      suppressClick=false;
+      const slot=target.closest('.week-slot[data-state="scheduled"]');
+      press={x:point.clientX,y:point.clientY,slot,touch};
+      if (!slot) return;
+      press.shift=findShift(slot.dataset.key);
+      press.date=slot.closest('[data-week-date]').dataset.weekDate;
+      const bar=slot.querySelector('.slot-track i').getBoundingClientRect();
+      const left=Math.abs(press.x-bar.left), right=Math.abs(press.x-bar.right);
+      if (Math.abs(press.y-bar.top)<17 && Math.min(left,right)<22) {
+        if (left<right && press.date===press.shift.date) press.edge='start';
+        if (right<=left && (press.date===endDate(press.shift) || press.shift.end==='00:00')) press.edge='end';
+      }
+      if (touch) timer=setTimeout(activate,350);
+    }
+    function move(event,point) {
+      if (!press) return;
+      const dx=point.clientX-press.x,dy=point.clientY-press.y;
+      if (!press.active) {
+        if (Math.hypot(dx,dy)<8) return;
+        clearTimeout(timer);
+        if (press.touch || !press.slot) return;
+        activate();
+        element.setPointerCapture(event.pointerId);
+      }
+      if (event.cancelable) event.preventDefault();
+      const {shift,edge,date,slot}=press;
+      const row=document.elementFromPoint(point.clientX,point.clientY)?.closest('[data-week-date]');
+      element.querySelector('.week-target')?.classList.remove('week-target');
+      press.change=null;
+      feedback.textContent='Release to cancel';
+      if (!row || !element.contains(row)) return;
+      if (row.dataset.weekDate!==date) {
+        const destination=ledger.shiftDate(row.dataset.weekDate,date===shift.date ? 0 : -1);
+        row.classList.add('week-target');
+        press.change={date:destination};
+        feedback.textContent='Move to '+dayName(destination);
+      } else if (edge) {
+        const width=slot.querySelector('.slot-track').getBoundingClientRect().width;
+        const change=Math.round(dx/width*96)*15;
+        const length=clockMinutes(shift)+(edge==='start'?-change:change);
+        const minute=toMinutes(shift[edge])+change;
+        if (!change || length<=shift.breakMinutes || length>=1440 || (edge==='start' && (minute<0 || minute>=1440))) return;
+        const value=new Date((minute+1440)*60000).toISOString().slice(11,16);
+        press.change={[edge]:value};
+        feedback.textContent=(edge==='start'?'Start at ':'Finish at ')+value;
+      }
+    }
+    function finish(event,point) {
+      if (!press) return;
+      // Small changes on a narrow timeline can finish before a browser
+      // sends any touchmove events. Use the release position as well.
+      if (press.active) move(event,point);
+      const {x,y,active,shift,change,touch}=press;
+      clear();
+      if (active) {
+        event.preventDefault();
+        suppressClick=true;
+        if (change && findShift(shift.id)===shift) shiftForm(shift,null,null,[],change);
+        return;
+      }
+      const dx=point.clientX-x,dy=point.clientY-y;
+      if (touch && Math.abs(dx)>55 && Math.abs(dx)>2*Math.abs(dy)) {
+        event.preventDefault();
+        moveWeek(dx<0?'next-week':'prev-week');
+      }
+    }
+    element.addEventListener('touchstart',e=>e.touches.length===1 ? start(e.target,e.touches[0],true) : clear(),{passive:true});
+    element.addEventListener('touchmove',e=>e.touches.length===1 ? move(e,e.touches[0]) : clear(),{passive:false});
+    element.addEventListener('touchend',e=>finish(e,e.changedTouches[0]),{passive:false});
+    element.addEventListener('touchcancel',clear);
+    element.addEventListener('pointerdown',e=>{if (e.pointerType!=='touch' && e.button===0) start(e.target,e,false);});
+    element.addEventListener('pointermove',e=>{if (e.pointerType!=='touch' && (e.buttons&1)) move(e,e);});
+    element.addEventListener('pointerup',e=>{if (e.pointerType!=='touch') finish(e,e);});
+    element.addEventListener('pointercancel',e=>{if(e.pointerType!=='touch') clear();});
+    element.addEventListener('contextmenu',e=>{if (press?.slot) e.preventDefault();});
+    element.addEventListener('click',e=>{
+      if (suppressClick && e.detail) { e.preventDefault();e.stopImmediatePropagation(); }
+      suppressClick=false;
+    },true);
+  }
+
+  function monthGrid(shiftsByDate,week) {
+    const labels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => `<span class="cal-weekday" aria-hidden="true">${d}</span>`).join('');
     let html = labels;
     for (const day of MitoShiftDates.monthDays(month)) {
       if (!day) { html+='<span></span>'; continue; }
-      const count = shiftsOnDay(shiftsByDate,day).length;
-      html += `<button type="button" class="cal-day${day.startsWith(month)?'':' cal-adjacent'}" data-sweep-day="${day}" data-cal="day" data-key="${day}" aria-label="${attr(fullDate(day))}, ${count} ${count === 1 ? 'shift' : 'shifts'}"
-        ${day === todayISO() ? 'aria-current="date"' : ''} tabindex="${day === selectedDate ? '0' : '-1'}" aria-pressed="${view === 'day' && day === selectedDate}"><span>${Number(day.slice(-2))}</span>${count ? `<small class="cal-count" aria-hidden="true">${count}</small>` : ''}</button>`;
+      const rows = shiftsOnDay(shiftsByDate,day);
+      const dots = rows.slice(0,3).map(s=>`<i style="--job:${s.status==='cancelled'?'var(--muted)':workplaceColour(s.workplaceId)}"></i>`).join('');
+      const inWeek = week && day>=week.start && day<=week.end;
+      html += `<button type="button" class="cal-day${day.startsWith(month)?'':' cal-adjacent'}${inWeek?' cal-in-week':''}" data-sweep-day="${day}" data-cal="day" data-key="${day}" aria-label="${attr(fullDate(day))}, ${rows.length} ${rows.length === 1 ? 'shift' : 'shifts'}"
+        ${day === todayISO() ? 'aria-current="date"' : ''} tabindex="${day === selectedDate ? '0' : '-1'}" aria-pressed="${view !== 'month' && day === selectedDate}"><span>${Number(day.slice(-2))}</span><small class="cal-dots" aria-hidden="true">${dots}${rows.length>3?'+':''}</small></button>`;
     }
     return `<div class="cal-grid" role="group" aria-label="Choose a date to see its shifts. Use arrow keys to move between dates.">${html}</div>
-      <p class="cal-meta cal-gesture-hint">Double-tap a date to add a shift. Hold and drag across dates to add several.</p>`;
+      <p class="cal-meta cal-gesture-hint">Double-tap to add · Hold and drag for multiple days</p>`;
   }
 
   function shiftRow(shift, showStartDate = true) {
-    return `<button class="cal-shift" data-cal="shift" data-key="${attr(shift.id)}" type="button">
+    return `<button class="cal-shift" data-cal="shift" data-key="${attr(shift.id)}" type="button" style="--job:${workplaceColour(shift.workplaceId)}">
       <span><strong>${esc(shift.place)}</strong><span class="cal-meta">${showStartDate ? esc(dayName(shift.date)) + ' · ' : ''}${shift.start}–${shift.end}${shift.end < shift.start ? ' (+1 day)' : ''}</span></span>
       <span class="cal-row-end"><span class="cal-status" data-state="${shift.payment ? 'paid' : shift.status}">${payroll(shift)}</span><span class="cal-meta">${duration(paidMinutes(shift))}</span></span></button>`;
   }
@@ -355,7 +567,8 @@ const MitoCalendar = (() => {
     const unpaid = state.shifts.filter(s => s.status === 'finished' && !s.payment);
     const now = new Date();
     const unconfirmed = state.shifts.filter(s => s.status === 'scheduled' && ended(s,now));
-    const calendarVisible = view === 'day' || view === 'month';
+    const calendarVisible = calendarView();
+    const week = view==='week' ? weekSchedule(selectedDate,days) : null;
     const modes = [['selected','Calendar'],['all','All shifts']];
     if (unconfirmed.length || view === 'confirm') modes.push(['confirm',`Confirm hours (${unconfirmed.length})`]);
     if (unpaid.length || view === 'unpaid') modes.push(['unpaid',`Awaiting pay (${unpaid.length})`]);
@@ -363,10 +576,12 @@ const MitoCalendar = (() => {
     const calendar = calendarVisible ? `<section class="card cal-section"><div class="cal-month-header">
       <h3 aria-live="polite">${esc(monthName(month))}</h3><div class="cal-actions">
       <button class="miniBtn" type="button" data-cal="prev" aria-label="Previous calendar month">‹</button>
-      ${actionButton('today','Today')}<button class="miniBtn" type="button" data-cal="next" aria-label="Next calendar month">›</button></div></div>${monthGrid(days)}</section>` : '';
+      ${actionButton('today','Today')}<button class="miniBtn" type="button" data-cal="next" aria-label="Next calendar month">›</button></div></div>${monthGrid(days,week)}</section>` : '';
 
     let heading, agenda;
-    if (view === 'all') {
+    if (week) {
+      agenda=weekMarkup(week);
+    } else if (view === 'all') {
       heading = `${state.shifts.length} ${state.shifts.length === 1 ? 'shift' : 'shifts'}`;
       agenda = timeline(days);
     } else {
@@ -392,15 +607,20 @@ const MitoCalendar = (() => {
         : `<div class="empty">${empty}</div>`;
     }
     const add = actionButton('add','Add shift','',true);
-    root.innerHTML = `<div class="cal-header"><h2>Shift calendar</h2><div class="cal-actions">${actionButton('jobs','Workplaces')}${view === 'day' ? '' : add}</div></div>
+    const period = `<div class="cal-period"><div class="cal-switch" role="group" aria-label="Schedule period">
+      ${[['day','Day'],['week','Week'],['month','Month']].map(([mode,label])=>
+        `<button type="button" data-cal="${mode==='day'?'day-view':mode}" aria-pressed="${view===mode}">${label}</button>`).join('')}
+      </div>${add}</div>`;
+    root.innerHTML = `<div class="cal-header"><h2>Shift calendar</h2><div class="cal-actions">${actionButton('jobs','Workplaces')}</div></div>
       <div class="cal-filters" role="group" aria-label="Shift views">${filters}</div>
-      ${calendar}
-      <section class="cal-section"><div class="cal-agenda-head"><h3 aria-live="polite" tabindex="-1" id="cal-agenda-heading">${esc(heading)}</h3>${view === 'day' ? add : ''}</div>${agenda}</section>
-      ${calendarVisible ? `<div class="cal-calendar-tools">${view === 'day' ? actionButton('month','View month agenda') : actionButton('selected','View selected day')}</div>${summary(monthShifts)}` : ''}`;
+      ${calendar}${calendarVisible?period:''}
+      ${week ? agenda : `<section class="cal-section"><div class="cal-agenda-head"><h3 aria-live="polite" tabindex="-1" id="cal-agenda-heading">${esc(heading)}</h3>${calendarVisible ? '' : add}</div>${agenda}</section>`}
+      ${calendarVisible ? summary(monthShifts) : ''}`;
     for (const button of root.querySelectorAll('.cal-filters button')) {
       const mode = button.dataset.cal === 'selected' ? 'day' : button.dataset.cal;
-      button.setAttribute('aria-pressed', String(view === mode || (mode === 'day' && view === 'month')));
+      button.setAttribute('aria-pressed', String(view === mode || (mode === 'day' && calendarVisible)));
     }
+    if (week) enableWeekGestures(root.querySelector('#cal-week'));
     const grid=root.querySelector('.cal-grid');
     if (grid) MitoShiftDates.enableSweep(grid,days=>addShift(days[0],days));
     const list = root.querySelector('.cal-timeline');
@@ -553,12 +773,12 @@ const MitoCalendar = (() => {
     return commit() ? {shift} : unsaved;
   }
 
-  function shiftForm(shift, suggestedJob, sourceShift, initialDates = []) {
+  function shiftForm(shift, suggestedJob, sourceShift, initialDates = [], changes = {}) {
     const snapshot = JSON.stringify(shift);
     if (sourceShift) suggestedJob = findJob(sourceShift.workplaceId);
     if (!shift && !suggestedJob && state.workplaces.length === 1) suggestedJob = state.workplaces[0];
-    const day = view === 'day' || view === 'month' ? selectedDate || todayISO() : todayISO();
-    const base = shift || {date:sourceShift ? '' : day, start:sourceShift?.start || '', end:sourceShift?.end || '',
+    const day = changes.date || (calendarView() && selectedDate) || todayISO();
+    const base = shift ? {...shift,...changes} : {date:sourceShift ? '' : day, start:sourceShift?.start || '', end:sourceShift?.end || '',
       place:suggestedJob?.name || sourceShift?.place || '', rate:suggestedJob?.rate || 0,
       taxPercent:suggestedJob?.taxPercent || 0, breakMinutes:sourceShift?.breakMinutes || 0};
     const patterns = shift || sourceShift ? [] : recentPatterns(state.shifts,state.workplaces,day);
@@ -802,10 +1022,10 @@ const MitoCalendar = (() => {
         if (isNewWorkplace) state.workplaces.push(job);
         if (shift) state.shifts=state.shifts.map(s=>s.id===record.id ? record : s);
         else state.shifts=state.shifts.concat(records);
-        if (!shift || view==='day' || view==='month') {
+        if (!shift || view==='day' || view==='month' || (view==='week' && shift.date!==record.date)) {
           selectedDate=record.date;
           month=record.date.slice(0,7);
-          if (!shift) view='day';
+          if (!shift && view!=='week') view='day';
         }
         commit();
         if (shift) return openShift(shift.id);
@@ -940,7 +1160,8 @@ const MitoCalendar = (() => {
     });
   }
 
-  return {render, renderAgenda, addShift, scheduleQuickShift, findOverlaps, overlapHint, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
+  return {render, renderAgenda, addShift, scheduleQuickShift, findOverlaps, overlapHint, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns, workplaceColour,
+    weekSchedule:(anchor,shifts)=>weekSchedule(anchor,groupByStartDate(shifts))};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = MitoCalendar;

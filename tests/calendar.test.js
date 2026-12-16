@@ -7,6 +7,44 @@ const shift = {id:'s1', workplaceId:job.id, place:job.name, date:'2026-01-31', s
   end:'05:30', breakMinutes:30, rate:job.rate, taxPercent:job.taxPercent,
   paidMinutesOverride:null, status:'scheduled', payment:null};
 
+test('a calendar week starts Monday and spans months and years without moving at DST', () => {
+  for (const [anchor,first,last] of [
+    ['2027-01-01','2026-12-28','2027-01-03'],
+    ['2026-10-04','2026-09-28','2026-10-04'],
+    ['2026-04-06','2026-04-06','2026-04-12'],
+    ['2028-02-29','2028-02-28','2028-03-05']
+  ]) {
+    const week=calendar.weekSchedule(anchor,[]);
+    assert.deepEqual([week.start,week.end,week.days.length,week.count,week.minutes],[first,last,7,0,0]);
+    assert.equal(week.days[0].date,first);
+    assert.equal(week.days[6].date,last);
+  }
+});
+
+test('overnight shifts appear on both days and their hours belong to the week they started', () => {
+  const night = {...shift,date:'2026-12-20'};
+  const midnight = {...night,id:'midnight',date:'2026-12-19',end:'00:00',breakMinutes:0};
+  const first=calendar.weekSchedule(night.date,[night,midnight]);
+  assert.deepEqual([first.count,first.minutes,first.days[6].minutes],[2,540,420]);
+  assert.deepEqual(first.days[6].slots.map(s=>[s.from,s.to]),[['22:00','24:00']]);
+  const next=calendar.weekSchedule('2026-12-21',[night]);
+  assert.deepEqual([next.count,next.minutes],[0,0]);
+  assert.deepEqual(next.days[0].slots.map(s=>[s.from,s.to,s.continued]),[['00:00','05:30',true]]);
+});
+
+test('weekly totals use overrides and breaks, ignore cancellations and show actual clashes only', () => {
+  const day={...shift,date:'2026-12-21',start:'06:00',end:'14:30',status:'finished',paidMinutesOverride:450};
+  const afternoon={...day,id:'late',start:'14:30',end:'17:00',status:'scheduled',paidMinutesOverride:null};
+  const clash={...day,id:'other',start:'15:00',end:'16:00',breakMinutes:0,paidMinutesOverride:null};
+  const cancelled={...day,id:'cancel',status:'cancelled'};
+  const records=[clash,afternoon,cancelled,day];
+  const before=structuredClone(records);
+  const week=calendar.weekSchedule(day.date,records);
+  assert.deepEqual([week.count,week.minutes,week.days[0].minutes],[3,630,630]);
+  assert.deepEqual(week.days[0].slots.filter(s=>s.overlap).map(s=>s.shift.id),['late','other']);
+  assert.deepEqual(records,before);
+});
+
 test('overlaps include identical, enclosing, nested and partially overlapping shifts across jobs', () => {
   const lmh = {...shift,place:'LMH',start:'06:00',end:'14:30',paidMinutesOverride:60};
   for (const [start,end,conflict] of [
