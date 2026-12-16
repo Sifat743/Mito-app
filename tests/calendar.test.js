@@ -7,6 +7,51 @@ const shift = {id:'s1', workplaceId:job.id, place:job.name, date:'2026-01-31', s
   end:'05:30', breakMinutes:30, rate:job.rate, taxPercent:job.taxPercent,
   paidMinutesOverride:null, status:'scheduled', payment:null};
 
+test('overlaps include identical, enclosing, nested and partially overlapping shifts across jobs', () => {
+  const lmh = {...shift,place:'LMH',start:'06:00',end:'14:30',paidMinutesOverride:60};
+  for (const [start,end,conflict] of [
+    ['06:00','14:30',true],['05:00','15:00',true],['08:00','09:00',true],
+    ['03:00','06:01',true],['14:29','16:00',true],['03:00','06:00',false],['14:30','18:00',false]
+  ]) {
+    const other = {date:lmh.date,place:'Uniting SA',start,end};
+    assert.equal(calendar.findOverlaps([lmh],[other]).length,Number(conflict),start+'–'+end);
+  }
+});
+
+test('overnight conflicts work in either direction across dates, including exact midnight boundaries', () => {
+  const night = {...shift,date:'2026-12-31'};
+  const next = {date:'2027-01-01',start:'05:29',end:'08:00'};
+  assert.equal(calendar.findOverlaps([night],[next]).length,1);
+  assert.equal(calendar.findOverlaps([next],[night]).length,1);
+  assert.deepEqual(calendar.findOverlaps([night],[{...next,start:'05:30'}]),[]);
+  assert.deepEqual(calendar.findOverlaps([{...night,end:'00:00'}],[{...next,start:'00:00'}]),[]);
+  assert.deepEqual(calendar.findOverlaps([night],[{...next,date:'2027-01-02'}]),[]);
+});
+
+test('editing excludes itself, ignores cancellations and still warns about completed work', () => {
+  const paid = {...shift,id:'paid',status:'finished',payment:{date:'2026-02-03',amount:120}};
+  const cancelled = {...shift,id:'cancelled',status:'cancelled'};
+  const draft = {...shift,start:'21:00'};
+  assert.deepEqual(calendar.findOverlaps([shift,cancelled],[draft],shift.id),[]);
+  assert.deepEqual(calendar.findOverlaps([shift],[cancelled]),[]);
+  assert.deepEqual(calendar.findOverlaps([shift,paid,cancelled],[draft],shift.id),[{proposed:draft,matches:[paid]}]);
+});
+
+test('multi-date warnings group every conflict in time order without changing the schedule', () => {
+  const first = {...shift,date:'2026-02-01',start:'02:00',end:'10:00'};
+  const second = {...first,date:'2026-02-02'};
+  const clear = {...first,date:'2026-02-03'};
+  const early = {...first,id:'early',start:'09:00',end:'12:00'};
+  const late = {...early,id:'late',date:second.date};
+  const existing = [late,early,shift];
+  const drafts = [clear,second,first];
+  assert.deepEqual(calendar.findOverlaps(existing,drafts),[
+    {proposed:first,matches:[shift,early]}, {proposed:second,matches:[late]}
+  ]);
+  assert.deepEqual(existing,[late,early,shift]);
+  assert.deepEqual(drafts,[clear,second,first]);
+});
+
 test('hours confirmation starts at the exact shift finish, including overnight and midnight', () => {
   const daytime = {...shift,start:'08:00',end:'15:00'};
   const midnight = {...shift,end:'00:00'};

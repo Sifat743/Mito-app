@@ -82,7 +82,7 @@
         </select>
       </div>
       <div class="quickWrap">
-        <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp" enterkeyhint="done" autocomplete="off">
+        <input id="quickEntry" class="quickInput" placeholder="Print 20" aria-describedby="quickHelp quickOverlap" enterkeyhint="done" autocomplete="off">
         <button class="enterBtn" id="addSmartBtn" type="button">Save</button>
       </div>
       <p class="quickSub" id="quickHelp">End with <b>income / I</b> or <b>work / H</b>. For a shift, try <b>S LMH 6 230 14 Aug</b>.</p>
@@ -90,6 +90,7 @@
         <select class="input" id="quickCategory"></select>
       </label>
       <div class="hint" id="smartHint" aria-live="polite"></div>
+      <div class="shift-overlap" id="quickOverlap" role="status"></div>
       <button class="miniBtn" type="button" id="viewQuickShift" hidden>View shift</button>
     </section>
 

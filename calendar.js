@@ -152,6 +152,50 @@ const MitoCalendar = (() => {
   const ended = (s, now = new Date()) => finishTime(s) <= now;
   const sorted = rows => [...rows].sort((a,b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
 
+  // Compare local calendar times directly. The end is exclusive, so two
+  // shifts can meet at the same minute, including at midnight.
+  function findOverlaps(shifts, proposals, excludeId) {
+    if (!proposals.length) return [];
+    const span = s => ({shift:s, start:s.date+'T'+s.start, end:endDate(s)+'T'+s.end});
+    const busy = shifts.filter(s=>s.status!=='cancelled' && (!excludeId || s.id!==excludeId)).map(span);
+    const overlaps = [];
+    for (const proposed of sorted(proposals)) {
+      if (proposed.status==='cancelled') continue;
+      const {start,end} = span(proposed);
+      const matches = busy.filter(other=>start<other.end && other.start<end).map(other=>other.shift);
+      if (matches.length) overlaps.push({proposed, matches:sorted(matches)});
+    }
+    return overlaps;
+  }
+
+  const slotDate = new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric'});
+  const slotLabel = s => s.place+' · '+slotDate.format(new Date(s.date+'T12:00:00'))+' · '+
+    s.start+'–'+s.end+(s.end<s.start ? ' (+1 day)' : '');
+
+  function overlapHint(proposals, excludeId) {
+    const overlaps = findOverlaps(state.shifts, proposals, excludeId);
+    if (!overlaps.length) return '';
+    const count = overlaps.reduce((sum,group)=>sum+group.matches.length,0);
+    return 'Overlaps '+slotLabel(overlaps[0].matches[0])+(count>1 ? ' and '+(count-1)+' more.' : '.');
+  }
+
+  async function confirmOverlaps(proposals, excludeId, action='Save anyway') {
+    const {shifts,workplaces} = state;
+    const overlaps = findOverlaps(shifts, proposals, excludeId);
+    if (!overlaps.length) return true;
+    const title = proposals.length===1 ? 'Shift overlap' :
+      'Overlaps on '+overlaps.length+' of '+proposals.length+' dates';
+    const details = overlaps.map(({proposed,matches})=>
+      slotLabel(proposed)+'\n\nAlready scheduled\n'+matches.map(s=>'• '+slotLabel(s)).join('\n')).join('\n\n');
+    if (!await MitoDialogs.ask(title,details,action,'Go back')) return false;
+    // A sync can replace the schedule while the confirmation is open.
+    if (shifts!==state.shifts || workplaces!==state.workplaces) {
+      MitoDialogs.notify('Mito received an update. Review the shift and try again.');
+      return false;
+    }
+    return true;
+  }
+
   function actionButton(action, label, id = '', primary = false) {
     return `<button type="button" class="${primary ? 'sheetBtn' : 'miniBtn'}" data-cal="${action}" data-key="${attr(id)}">${esc(label)}</button>`;
   }
@@ -487,7 +531,7 @@ const MitoCalendar = (() => {
     return {...pay,rateContext,publicHoliday};
   }
 
-  function scheduleQuickShift(entry) {
+  async function scheduleQuickShift(entry) {
     const {place,date,start,end,breakMinutes}=entry;
     const job=state.workplaces.find(j=>j.name.toLocaleLowerCase()===place.toLocaleLowerCase());
     const duplicate=job && state.shifts.find(s=>s.workplaceId===job.id && s.status!=='cancelled' &&
@@ -500,6 +544,7 @@ const MitoCalendar = (() => {
     const shift=normalizeShift({id:uid(),workplaceId:destination.id,place:destination.name,date,start,end,
       breakMinutes,status:'scheduled',taxPercent:destination.taxPercent,...shiftPay(destination,criteria)});
     if (!shift) return {error:'Check the workplace, date, times and break.'};
+    if (!await confirmOverlaps([shift])) return null;
     if (!job) state.workplaces.push(destination);
     state.shifts.push(shift);
     selectedDate=date;
@@ -542,6 +587,7 @@ const MitoCalendar = (() => {
         <output class="cal-estimate"></output>
       </details>
       <output class="cal-preview" aria-live="polite"></output>
+      <p class="shift-overlap" role="status"></p>
       <p class="cal-meta" data-existing-shifts role="status" hidden></p>
       <div class="cal-save"><button class="sheetBtn" type="submit">Save shift</button>
         ${shift ? '' : '<button class="miniBtn" type="submit" name="another">Save and add another</button>'}</div>
@@ -562,6 +608,7 @@ const MitoCalendar = (() => {
       const holidays = form.querySelector('.cal-holidays');
       const pay = form.querySelector('.cal-estimate');
       const preview = form.querySelector('.cal-preview');
+      const warning = form.querySelector('.shift-overlap');
       const primarySave = form.querySelector('.cal-save .sheetBtn');
       const another = form.querySelector('[name=another]');
       f.rateContext.value = (shift || sourceShift) ? (shift || sourceShift).rateContext || 'standard' : usualContext(previousJob);
@@ -649,6 +696,7 @@ const MitoCalendar = (() => {
         if (another) another.hidden=dates.isMultiple() || primarySave.disabled;
         const hasTimes=f.start.value && f.end.value;
         preview.hidden=!hasTimes;
+        warning.textContent='';
         pay.textContent='';
         if (!hasTimes) return;
         if (!first) { preview.textContent=existing.length ? 'Choose another date to add this shift.' : 'Choose the dates for this shift.'; return; }
@@ -658,6 +706,7 @@ const MitoCalendar = (() => {
           preview.textContent=workplaceName() ? 'Check the times, break and optional pay settings.' : 'Enter a workplace to save this shift.';
           return;
         }
+        warning.textContent=overlapHint(records,shift?.id);
         preview.textContent=(s.end<s.start ? 'Finishes the next day. ' : '')+duration(paidMinutes(s))+(multi ? ' paid per shift' : ' paid')+
           (s.breakMinutes ? ' · '+s.breakMinutes+'m unpaid break' : '');
         if (multi && records.some(row=>row.rate!==s.rate)) preview.textContent+=' · Rates vary by date. See break and pay options.';
@@ -723,7 +772,7 @@ const MitoCalendar = (() => {
       };
       datesChanged();
       let saving=false;
-      form.onsubmit = event => {
+      form.onsubmit = async event => {
         event.preventDefault();
         if (saving) return;
         if (shift && JSON.stringify(findShift(shift.id)) !== snapshot) return error('This shift changed. Reopen it to edit the latest version.');
@@ -736,6 +785,13 @@ const MitoCalendar = (() => {
         const record=records[0];
         if (record.status==='finished' && !ended(record)) return error('A finished shift must end in the past.');
         if (record.payment && record.payment.date < endDate(record)) return error('The shift must finish by the deposit date.');
+        saving=true;
+        const action=records.length>1 ? 'Save all '+records.length+' shifts' : 'Save anyway';
+        if (!sameTimes(record.date) && !await confirmOverlaps(records,shift?.id,action)) {
+          saving=false;
+          datesChanged();
+          return;
+        }
         let job=chosenJob();
         const isNewWorkplace=!job;
         if (!job) job={id:uid(), name:record.place, rate:0, taxPercent:record.taxPercent};
@@ -743,7 +799,6 @@ const MitoCalendar = (() => {
           entry.workplaceId=job.id;
           if (!shift) entry.id=uid();
         }
-        saving=true;
         if (isNewWorkplace) state.workplaces.push(job);
         if (shift) state.shifts=state.shifts.map(s=>s.id===record.id ? record : s);
         else state.shifts=state.shifts.concat(records);
@@ -823,6 +878,10 @@ const MitoCalendar = (() => {
         if (action === 'edit') return shiftForm(shift);
         if (action === 'copy') return shiftForm(null, null, shift);
         if (action === 'pay') return paymentForm(shift);
+        if (current.status==='cancelled' && (action==='reopen' || action==='undo-change')) {
+          const restored = {...current,status:'scheduled'};
+          if (!await confirmOverlaps([restored],id,'Restore anyway')) return;
+        }
         if (action === 'undo-change' && lastChange) {
           current.status = lastChange.status;
           current.payment = lastChange.payment;
@@ -881,7 +940,7 @@ const MitoCalendar = (() => {
     });
   }
 
-  return {render, renderAgenda, addShift, scheduleQuickShift, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
+  return {render, renderAgenda, addShift, scheduleQuickShift, findOverlaps, overlapHint, openShift, reviewPastShifts, ended, normalizeShift, normalizeWorkplace, reconcile, estimate, paidMinutes, splitDeposit, recentPatterns};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = MitoCalendar;

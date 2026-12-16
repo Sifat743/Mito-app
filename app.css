@@ -120,7 +120,11 @@ body.light .danger{background:rgba(179,52,52,.08);color:#822}
 .mito-layer .mito-sheet { position:relative; width:min(30rem,calc(100% - 1.5rem)); max-height:88vh; max-height:88dvh; overflow:auto; overscroll-behavior:contain; padding:1.15rem; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:1.2rem; box-shadow:var(--shadow); }
 .sheetBg > .sheet { position:relative; }
 .mito-confirm h2 { margin:0; font-size:1.2rem; }
+#mito-confirm-message { margin:.75rem 0 1.2rem; white-space:pre-line; overflow-wrap:anywhere; line-height:1.5; max-height:48vh; overflow:auto; }
 .mito-confirm .cal-actions { justify-content:flex-end; }
+.shift-overlap { padding:.65rem .75rem; border-inline-start:4px solid #d99822; border-radius:.5rem; color:var(--text); background:var(--card2); font-size:.9rem; font-weight:600; line-height:1.45; overflow-wrap:anywhere; }
+.shift-overlap:empty { display:none; }
+#quickOverlap { margin-top:.5rem; }
 .mito-notice { position:fixed; bottom:calc(5rem + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); z-index:130; width:max-content; max-width:calc(100% - 2rem); display:flex; align-items:center; gap:.75rem; padding:.65rem; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:.7rem; box-shadow:var(--shadow); }
 .sheet{width:100%;max-width:580px;margin:0 auto;background:var(--card);color:var(--text);border-radius:24px 24px 0 0;padding:18px 14px calc(18px + env(safe-area-inset-bottom));border:1px solid var(--border);box-shadow:0 -18px 42px rgba(0,0,0,.35);max-height:88vh;overflow:auto}
 .sheetHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}

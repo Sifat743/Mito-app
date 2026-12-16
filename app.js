@@ -59,7 +59,11 @@ function wire(){
     el.quickEntry.focus();
   });
   gid('viewQuickShift').addEventListener('click',event=>MitoCalendar.openShift(event.currentTarget.dataset.id));
-  el.quickEntry.addEventListener('keydown', e=>{if(e.key==='Enter') addSmart();});
+  el.quickEntry.addEventListener('keydown', e=>{
+    if(e.key!=='Enter' || e.isComposing) return;
+    e.preventDefault();
+    if(!e.repeat) addSmart();
+  });
   document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>setTab(btn.dataset.tab)));
   (gid('settingsBtn')||gid('openSettings'))?.addEventListener('click',()=>el.settingsBg.classList.add('show'));
   gid('closeSettings')?.addEventListener('click',()=>el.settingsBg.classList.remove('show'));
@@ -283,6 +287,7 @@ function renderSmartHint(message){
   gid('addSmartBtn').textContent=entry?.type==='shift' ? 'Save shift' : 'Save';
   gid('viewQuickShift').hidden=true;
   el.smartHint.textContent=message || (entry && (entry.error || describeQuickEntry(entry))) || '';
+  gid('quickOverlap').textContent=entry?.type==='shift' && !entry.error ? MitoCalendar.overlapHint([entry]) : '';
 }
 
 function describeQuickEntry(entry){
@@ -297,11 +302,17 @@ function describeQuickEntry(entry){
   return `Expense · ${entry.item} · ${money(entry.amount)} · ${tidyCategory(entry.category)}`;
 }
 
-function addSmart(){
+let savingQuickShift=false;
+async function addSmart(){
+  if(savingQuickShift) return;
   const entry=quickEntryWithCategory();
   if(!entry || entry.error){ renderSmartHint(entry?.error || 'Enter an item and amount.'); return; }
   if(entry.type==='shift'){
-    const saved=MitoCalendar.scheduleQuickShift(entry);
+    savingQuickShift=true;
+    let saved;
+    try { saved=await MitoCalendar.scheduleQuickShift(entry); }
+    finally { savingQuickShift=false; }
+    if(!saved){ renderSmartHint(); return; }
     if(saved.error){ renderSmartHint(saved.error); return; }
     el.quickEntry.value='';
     const label=saved.duplicate ? 'Already scheduled' : 'Added';
